@@ -109,6 +109,34 @@ class TestBloco2Financeiro(ProjectionTestBase):
         self.assertTrue((rev_2026 > ytd).all())
 
 
+class TestBloco4Acao(ProjectionTestBase):
+    def test_percentis_ordenados_por_dia(self):
+        df = pd.read_csv(self.out_dir / P.OUTPUT_FILES["stock_fan"])
+        proj = df[df["tipo"] == "projecao"]
+        wide = proj.pivot_table(index=["ticker", "dia"], columns="cenario", values="preco")
+        self.assertTrue((wide["p05"] <= wide["p50"]).all())
+        self.assertTrue((wide["p50"] <= wide["p95"]).all())
+        self.assertEqual(int(proj["dia"].max()), A.N_DAYS)
+        self.assertEqual(set(proj["ticker"]), set(A.STOCK_TICKERS))
+        self.assertTrue((df["moeda"] == "USD").all())
+
+    def test_volatilidade_positiva_e_aviso(self):
+        s = self.payload["stock_fan"]["summary"]
+        for v in s["ativos"].values():
+            self.assertGreater(v["vol_anualizada_pct"], 0)
+        self.assertIn("não previsão", s["aviso"])
+
+    def test_seed_reprodutivel_no_monte_carlo(self):
+        a, _ = P.stock_fan(n_sims=500, n_days=20)
+        b, _ = P.stock_fan(n_sims=500, n_days=20)
+        pd.testing.assert_frame_equal(a, b)
+
+    def test_cobertura_reportada(self):
+        cov = self.payload["backtest"]["summary"]["acao_cobertura"]
+        self.assertGreater(cov["total"]["janelas"], 0)
+        self.assertTrue(0 <= cov["total"]["taxa_acerto_pct"] <= 100)
+
+
 class TestBacktest(ProjectionTestBase):
     def test_backtest_gerado_com_clientes_receita_e_lucro(self):
         path = self.out_dir / P.OUTPUT_FILES["backtest"]
@@ -119,8 +147,10 @@ class TestBacktest(ProjectionTestBase):
         metricas = set(bt["metrica"])
         for m in ("clientes_2025", "receita_2025", "lucro_liquido_2025"):
             self.assertIn(m, metricas)
-        expected = 100 * (bt["previsto"] / bt["real"] - 1)
-        self.assertTrue(np.allclose(expected, bt["erro_pct"], atol=0.01))
+        b12 = bt[bt["bloco"].isin(["1_clientes", "2_financeiro"])]
+        expected = 100 * (b12["previsto"] / b12["real"] - 1)
+        self.assertTrue(np.allclose(expected, b12["erro_pct"], atol=0.01))
+        self.assertTrue((bt["bloco"] == "4_acao_cobertura").any(), "Cobertura do Monte Carlo ausente")
 
     def test_resumo_do_backtest_explica_o_lucro(self):
         s = self.payload["backtest"]["summary"]

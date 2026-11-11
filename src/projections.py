@@ -13,6 +13,7 @@ Todas as premissas estão em ``src/projection_assumptions.py``. Execução:
 
 from __future__ import annotations
 
+import re
 import warnings
 from pathlib import Path
 from typing import Any, Callable
@@ -657,6 +658,146 @@ def financial_backtest_rows(
     return rows
 
 
+# ---------------------------------------------------------------------------
+# Bloco 4 — Faixa de risco da ação (Monte Carlo por bootstrap)
+# ---------------------------------------------------------------------------
+STOCK_UNIT = "US$ por ação (ADR na NYSE)"
+
+
+def load_market_snapshot() -> pd.DataFrame:
+    """Snapshot versionado das cotações diárias (mesma origem do dashboard quando o MongoDB está indisponível)."""
+    return pd.read_csv(PROCESSED / "market_history.csv")
+
+
+def _ticker_closes(market_df: pd.DataFrame, ticker: str) -> pd.DataFrame:
+    df = market_df[market_df["ticker"] == ticker][["datetime", "close"]].copy()
+    df["datetime"] = pd.to_datetime(df["datetime"])
+    df["close"] = pd.to_numeric(df["close"], errors="coerce")
+    return df.dropna().drop_duplicates("datetime").sort_values("datetime").reset_index(drop=True)
+
+
+def simulate_paths(s0: float, log_returns: np.ndarray, n_sims: int, n_days: int,
+                   rng: np.random.Generator, zero_drift: bool = A.STOCK_ZERO_DRIFT) -> np.ndarray:
+    """Bootstrap i.i.d. dos log-retornos diários históricos → matriz (n_sims, n_days) de preços."""
+    r = log_returns - log_returns.mean() if zero_drift else log_returns
+    idx = rng.integers(0, len(r), size=(n_sims, n_days))
+    return s0 * np.exp(np.cumsum(r[idx], axis=1))
+
+
+def _rng(seed: int, ticker: str) -> np.random.Generator:
+    return np.random.default_rng([seed, sum(ord(ch) for ch in ticker)])
+
+
+def stock_fan(
+    market_df: pd.DataFrame | None = None,
+    seed: int = A.SEED,
+    n_sims: int = A.N_SIMS,
+    n_days: int = A.N_DAYS,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Bloco 4: leque p5/p50/p95 por pregão para os próximos ~6 meses e volatilidade anualizada."""
+    market_df = load_market_snapshot() if market_df is None else market_df
+    lo_p, mid_p, hi_p = A.BAND_PERCENTILES
+    rows: list[dict[str, Any]] = []
+    summary: dict[str, Any] = {}
+    for ticker in A.STOCK_TICKERS:
+        px = _ticker_closes(market_df, ticker)
+        if len(px) < A.BACKTEST_MIN_HISTORY_DAYS:
+            continue
+        closes = px["close"].to_numpy(dtype=float)
+        rets = np.diff(np.log(closes))
+        paths = simulate_paths(closes[-1], rets, n_sims, n_days, _rng(seed, ticker))
+        pct = np.percentile(paths, [lo_p, mid_p, hi_p], axis=0)
+        last_date = px["datetime"].iloc[-1]
+        dates = pd.bdate_range(last_date + pd.offsets.BDay(1), periods=n_days)
+        common = {"ticker": ticker, "unidade": STOCK_UNIT, "moeda": "USD"}
+        for _, r in px.tail(n_days).iterrows():
+            rows.append({**common, "dia": 0, "data": r["datetime"].strftime("%Y-%m-%d"), "tipo": "real",
+                         "cenario": "observado", "preco": round(float(r["close"]), 4)})
+        for j, d in enumerate(dates):
+            for cen, arr in (("p05", pct[0]), ("p50", pct[1]), ("p95", pct[2])):
+                rows.append({**common, "dia": j + 1, "data": d.strftime("%Y-%m-%d"), "tipo": "projecao",
+                             "cenario": cen, "preco": round(float(arr[j]), 4)})
+        vol = float(np.std(rets, ddof=1) * np.sqrt(A.TRADING_DAYS_PER_YEAR))
+        s0 = float(closes[-1])
+        summary[ticker] = {
+            "ultimo_preco": round(s0, 4), "ultima_data": last_date.strftime("%Y-%m-%d"),
+            "vol_anualizada_pct": round(100 * vol, 1),
+            "n_retornos": int(len(rets)),
+            "historico": f"{px['datetime'].iloc[0]:%Y-%m-%d} a {last_date:%Y-%m-%d}",
+            "dia_final": {"p05": round(float(pct[0][-1]), 2), "p50": round(float(pct[1][-1]), 2),
+                          "p95": round(float(pct[2][-1]), 2)},
+            "variacao_dia_final_pct": {"p05": round(100 * (pct[0][-1] / s0 - 1), 1),
+                                       "p50": round(100 * (pct[1][-1] / s0 - 1), 1),
+                                       "p95": round(100 * (pct[2][-1] / s0 - 1), 1)},
+        }
+    df = pd.DataFrame(rows)
+    return df, {
+        "titulo": "Faixa de risco da ação (Monte Carlo)",
+        "n_simulacoes": n_sims, "n_pregoes": n_days,
+        "metodo": "bootstrap i.i.d. dos log-retornos diários" + (" centrados (deriva zero)" if A.STOCK_ZERO_DRIFT else ""),
+        "datas_nota": "Datas futuras em dias úteis (sem calendário de feriados da NYSE).",
+        "ativos": summary, "aviso": A.STOCK_DISCLAIMER, "moeda": "USD",
+    }
+
+
+def stock_coverage_backtest(
+    market_df: pd.DataFrame | None = None,
+    seed: int = A.SEED,
+    n_sims: int = A.BACKTEST_N_SIMS,
+    n_days: int = A.N_DAYS,
+    zero_drift: bool = A.STOCK_ZERO_DRIFT,
+    with_variant: bool = True,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Valida a faixa p5–p95: a cada 63 pregões simula 126 pregões só com o histórico até ali."""
+    market_df = load_market_snapshot() if market_df is None else market_df
+    lo_p, _, hi_p = A.BAND_PERCENTILES
+    nominal = float(hi_p - lo_p)
+    per_ticker: dict[str, Any] = {}
+    hits_all, windows_all, path_cov_all = 0, 0, []
+    for ticker in A.STOCK_TICKERS:
+        closes = _ticker_closes(market_df, ticker)["close"].to_numpy(dtype=float)
+        rng = _rng(seed, ticker)
+        hits, path_cov, n = 0, [], 0
+        for origin in range(A.BACKTEST_MIN_HISTORY_DAYS, len(closes) - n_days, A.BACKTEST_STEP_DAYS):
+            rets = np.diff(np.log(closes[: origin + 1]))
+            paths = simulate_paths(closes[origin], rets, n_sims, n_days, rng, zero_drift=zero_drift)
+            lo, hi = np.percentile(paths, [lo_p, hi_p], axis=0)
+            actual = closes[origin + 1: origin + n_days + 1]
+            hits += int(lo[-1] <= actual[-1] <= hi[-1])
+            path_cov.append(float(np.mean((actual >= lo) & (actual <= hi))))
+            n += 1
+        if n == 0:
+            continue
+        per_ticker[ticker] = {"janelas": n, "acertos": hits, "taxa_acerto_pct": round(100 * hits / n, 1),
+                              "dias_dentro_da_faixa_pct": round(100 * float(np.mean(path_cov)), 1)}
+        hits_all += hits
+        windows_all += n
+        path_cov_all += path_cov
+    total = {"janelas": windows_all, "acertos": hits_all,
+             "taxa_acerto_pct": round(100 * hits_all / windows_all, 1) if windows_all else None,
+             "dias_dentro_da_faixa_pct": round(100 * float(np.mean(path_cov_all)), 1) if path_cov_all else None}
+    note = (f"A cada {A.BACKTEST_STEP_DAYS} pregões (mín. {A.BACKTEST_MIN_HISTORY_DAYS} de histórico), "
+            f"{n_sims} simulações de {n_days} pregões ({'deriva zero' if zero_drift else 'deriva histórica'}); "
+            "acerto = preço real no último dia dentro de p5–p95. "
+            "Janelas sobrepostas (não independentes). erro_pct = diferença em p.p. vs. cobertura nominal.")
+    rows = []
+    for name, res in list(per_ticker.items()) + [("TOTAL", total)]:
+        rows.append({
+            "bloco": "4_acao_cobertura", "metrica": f"cobertura_p5_p95_{name}", "modelo": "bootstrap_iid",
+            "cenario": "faixa_p5_p95", "previsto": nominal, "real": res["taxa_acerto_pct"],
+            "erro_pct": round(res["taxa_acerto_pct"] - nominal, 1) if res["taxa_acerto_pct"] is not None else None,
+            "unidade": f"% das janelas ({res['janelas']} janelas)", "moeda": "n/a", "nota": note,
+        })
+    summary = {"cobertura_nominal_pct": nominal, "deriva_zero": zero_drift, "por_ativo": per_ticker,
+               "total": total, "nota": note}
+    if with_variant:
+        _, variant = stock_coverage_backtest(market_df, seed, n_sims, n_days, zero_drift=not zero_drift,
+                                             with_variant=False)
+        summary["variante"] = {"deriva_zero": not zero_drift, "total": variant["total"],
+                               "por_ativo": variant["por_ativo"]}
+    return rows, summary
+
+
 def summarize_backtest(bt: pd.DataFrame) -> dict[str, Any]:
     """Resumo do backtest (cenário base) com explicação explícita dos erros."""
     base = bt[(bt["cenario"] == "base")].set_index(["metrica", "modelo"])
@@ -691,6 +832,65 @@ def summarize_backtest(bt: pd.DataFrame) -> dict[str, Any]:
             "O erro do lucro ficou dentro do esperado para a variação histórica da margem."
         )
     return out
+
+
+# ---------------------------------------------------------------------------
+# Premissas e limitações exportadas para o dashboard
+# ---------------------------------------------------------------------------
+LIMITATIONS = [
+    {"titulo": "Poucos pontos de dados", "texto": "5 anos fechados e 6 trimestres: modelos simples e explicáveis, faixas que medem só parte da incerteza."},
+    {"titulo": "Teto da base total", "texto": A.CUSTOMERS_SCOPE_NOTE},
+    {"titulo": "Escolha do modelo pesa", "texto": "A faixa do bootstrap mede ruído; a diferença entre logística e Gompertz (teto mais alto) é o maior risco de modelo."},
+    {"titulo": "Capital mecânico", "texto": A.CAPITAL_NOTE},
+    {"titulo": "Sem mistura de moedas", "texto": "Receita e lucro da holding em US$; PR, RWA e Basileia do conglomerado brasileiro em R$. Nenhuma conversão cambial."},
+    {"titulo": "Ação", "texto": A.STOCK_DISCLAIMER + " O bootstrap i.i.d. ignora agrupamento de volatilidade e eventos extremos fora da amostra."},
+]
+
+
+def build_assumptions_table(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Tabela legível de premissas com os valores efetivamente derivados dos dados."""
+    rows: list[dict[str, str]] = []
+    c = payload.get("customers", {}).get("summary")
+    if c:
+        rows.append({"bloco": "1 · Clientes", "premissa": "Curva logística (scipy curve_fit) sobre anual 2021–2025 + trimestral",
+                     "valor": f"teto {c['teto_mi']['base']} mi (p5–p95: {c['teto_mi']['pessimista']}–{c['teto_mi']['otimista']})",
+                     "justificativa": f"{c['n_pontos']} pontos; faixa por bootstrap de resíduos ({A.N_BOOT_CUSTOMERS} reajustes, seed {A.SEED})"})
+    f = payload.get("financials", {}).get("summary")
+    if f:
+        pr = f["premissas"]
+        rows += [
+            {"bloco": "2 · Receita", "premissa": "Taxa de atividade (ativos/total)", "valor": f"{pr['taxa_atividade_pct']}%",
+             "justificativa": f"último ano fechado ({A.ACTIVITY_RATE_SOURCE_YEAR}); estável em 83,0–83,4% desde 2023"},
+            {"bloco": "2 · Receita", "premissa": "Crescimento anual do ARPAC (pess./base/otim.)",
+             "valor": " / ".join(f"{v}%" for v in pr["arpac_crescimento_pct"].values()),
+             "justificativa": "mín./mediana/máx. de " + ", ".join(f"{k}: {v}%" for k, v in pr["arpac_crescimento_janela_pct"].items()) + " (2022 = rampa, excluído)"},
+            {"bloco": "2 · Lucro", "premissa": "Margem líquida IFRS (pess./base/otim.)",
+             "valor": " / ".join(f"{v}%" for v in pr["margem_pct"].values()),
+             "justificativa": "mín./mediana/máx. de " + ", ".join(f"{k}: {v}%" for k, v in pr["margem_janela_pct"].items())},
+            {"bloco": "2 · Receita", "premissa": "Ponto de partida", "valor": f"{f['ponto_de_partida']['janela']}: US$ {f['ponto_de_partida']['receita_usd_b']} bi",
+             "justificativa": f"ARPAC efetivo US$ {f['ponto_de_partida']['arpac_efetivo_usd']}/mês = receita LTM ÷ (ativos médios × 12)"},
+        ]
+    k = payload.get("capital", {}).get("summary")
+    if k:
+        pk = k["premissas"]
+        rows += [
+            {"bloco": "3 · Capital", "premissa": "Crescimento do PR (todos os cenários)",
+             "valor": f"{pk['pr_crescimento_anual_pct']['usado_em_todos_os_cenarios']}% a.a.",
+             "justificativa": f"taxa de 2025 (R$); 2024 ({list(pk['pr_crescimento_anual_pct'].values())[1]}%) teve reforço extraordinário de capital"},
+            {"bloco": "3 · Capital", "premissa": "Crescimento do RWA (moderado/base/acelerado)",
+             "valor": " / ".join(f"{v}%" for v in pk["rwa_crescimento_anual_pct"].values()),
+             "justificativa": "; ".join(pk["rotulos_rwa"].values()) + f" — período {pk['periodo_base']}"},
+            {"bloco": "3 · Capital", "premissa": "Gatilhos", "valor": f"{A.BASEL_INTERNAL_TRIGGER_PCT}% e {A.BASEL_REGULATORY_FLOOR_PCT}%",
+             "justificativa": "12% = gatilho interno ilustrativo; 10,5% = mínimo de 8% + colchão de conservação de 2,5%"},
+        ]
+    s = payload.get("stock_fan", {}).get("summary")
+    if s:
+        rows.append({"bloco": "4 · Ação", "premissa": "Monte Carlo por bootstrap de log-retornos diários",
+                     "valor": f"{A.N_SIMS // 1000} mil trajetórias × {A.N_DAYS} pregões",
+                     "justificativa": f"retornos históricos de {', '.join(A.STOCK_TICKERS)} (snapshot/MongoDB)"
+                                      + (", centrados (deriva zero)" if A.STOCK_ZERO_DRIFT else "") + f"; seed {A.SEED}"})
+    # Números em formato pt-BR (vírgula decimal).
+    return [{k: re.sub(r"(\d)\.(\d)", r"\1,\2", v) for k, v in r.items()} for r in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -733,13 +933,25 @@ def run_all(
     if write:
         _write(financials_df, "financials", out_dir)
 
-    # Backtest dos Blocos 1 e 2: reajuste até 2024 e comparação com o 2025 real.
+    market_df = load_market_snapshot() if market_df is None else market_df
+    fan_df, fan_summary = stock_fan(market_df, seed=seed)
+    payload["stock_fan"] = {"summary": fan_summary, "series": _records(fan_df)}
+    if write:
+        _write(fan_df, "stock_fan", out_dir)
+
+    # Backtest dos Blocos 1 e 2 (reajuste até 2024 → 2025 real) + cobertura do Monte Carlo (Bloco 4).
     bt_rows, cust_2025 = customers_backtest_rows(annual, quarterly, seed=seed)
     bt_rows += financial_backtest_rows(cust_2025, annual)
-    backtest_df = pd.DataFrame(bt_rows)
-    payload["backtest"] = {"rows": _records(backtest_df), "summary": summarize_backtest(backtest_df)}
+    coverage_rows, coverage_summary = stock_coverage_backtest(market_df, seed=seed)
+    backtest_df = pd.DataFrame(bt_rows + coverage_rows)
+    bt_summary = summarize_backtest(backtest_df)
+    bt_summary["acao_cobertura"] = coverage_summary
+    payload["backtest"] = {"rows": _records(backtest_df), "summary": bt_summary}
     if write:
         _write(backtest_df, "backtest", out_dir)
+
+    payload["assumptions"] = build_assumptions_table(payload)
+    payload["limitations"] = LIMITATIONS
     return payload
 
 
@@ -766,6 +978,13 @@ def main() -> None:
     print("[Backtest 2025] " + ", ".join(
         f"{k}: prev {b[k]['previsto']:.2f} vs real {b[k]['real']:.2f} ({b[k]['erro_pct']:+.1f}%)"
         for k in ("clientes", "arpac", "receita", "lucro") if k in b))
+    st = payload["stock_fan"]["summary"]["ativos"]
+    cov = payload["backtest"]["summary"]["acao_cobertura"]
+    print("[Bloco 4] " + " | ".join(
+        f"{t}: vol {v['vol_anualizada_pct']}% · 6m p5/p50/p95 = {v['dia_final']['p05']}/{v['dia_final']['p50']}/{v['dia_final']['p95']} US$"
+        for t, v in st.items()))
+    print("[Cobertura p5–p95] " + ", ".join(f"{t}: {v['taxa_acerto_pct']}% ({v['acertos']}/{v['janelas']})"
+                                             for t, v in {**cov["por_ativo"], "TOTAL": cov["total"]}.items()))
     print(f"Projeções gravadas em {PROCESSED}")
 
 

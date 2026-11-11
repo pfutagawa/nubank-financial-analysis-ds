@@ -113,6 +113,11 @@ STOCK_TICKERS = ("NU", "ITUB", "BBD")  # ADRs na NYSE, cotados em US$
 N_SIMS = 10_000
 N_DAYS = 126  # ≈ 6 meses de pregões
 TRADING_DAYS_PER_YEAR = 252  # anualização da volatilidade: desvio diário × √252
+# Deriva zero: os log-retornos são centrados (média subtraída) antes do bootstrap. O retorno
+# médio passado (NU saiu de ≈US$ 3,5 para ≈US$ 15,6 no histórico) não é premissa razoável de
+# tendência; com deriva zero a mediana fica no preço atual e a faixa mede só a volatilidade
+# (risco), não um "alvo de preço". A variante com deriva histórica é reportada no backtest.
+STOCK_ZERO_DRIFT = True
 # Backtest de cobertura: a cada 63 pregões (≈3 meses), com no mínimo 252 pregões de
 # histórico, simula 126 pregões só com dados até ali e verifica se o preço real ficou
 # dentro da faixa p5–p95 (cobertura nominal de 90%).
