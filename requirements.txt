@@ -6,3 +6,4 @@ requests>=2.31,<3
 python-dotenv>=1.0,<2
 pymongo>=4.6,<5
 dnspython>=2.4,<3
+scipy>=1.14,<2
