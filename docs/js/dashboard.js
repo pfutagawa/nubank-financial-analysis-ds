@@ -682,6 +682,287 @@ function renderMarket(data) {
   updateMarketCharts();
 }
 
+// ---------------------------------------------------------------------------
+// 05 · Projeções por cenários (Sprint 4)
+// Cenários ordinais na rampa roxa (validada para CVD/contraste) + tracejado e rótulos diretos.
+// ---------------------------------------------------------------------------
+const SCEN_COLORS = { pessimista: '#4E0F80', base: '#8A1CD6', otimista: '#B06FDB' };
+const CAPITAL_COLORS = { acelerado: '#4E0F80', base: '#8A1CD6', moderado: '#B06FDB' };
+const BAND_FILL = 'rgba(138, 28, 214, 0.14)';
+const WARNING_AMBER = '#C17200';
+
+function signedPct(v, digits = 1) {
+  if (v == null) return '—';
+  const n = digits === 0 ? fmt0.format(Math.abs(v)) : fmt1.format(Math.abs(v));
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${n}%`;
+}
+
+function bandTraces(x, lo, hi, name, hoverUnit) {
+  return [
+    { type: 'scatter', mode: 'lines', x, y: hi, line: { width: 0 }, hoverinfo: 'skip', showlegend: false },
+    {
+      type: 'scatter', mode: 'lines', x, y: lo, fill: 'tonexty', fillcolor: BAND_FILL, line: { width: 0 },
+      name, customdata: hi,
+      hovertemplate: `<b>%{x}</b><br>${name}: %{y:.1f}–%{customdata:.1f}${hoverUnit}<extra></extra>`,
+    },
+  ];
+}
+
+function renderProjCustomers(p) {
+  const rows = p.customers.series;
+  const s = p.customers.summary;
+  const real = rows.filter(r => r.tipo === 'real');
+  const pick = (modelo, cenario) => rows.filter(r => r.modelo === modelo && r.cenario === cenario && r.tipo === 'projecao');
+  const lastReal = real[real.length - 1];
+  const withAnchor = arr => [{ periodo: lastReal.periodo, clientes_mi: lastReal.clientes_mi }, ...arr];
+  const lo = withAnchor(pick('logistica', 'pessimista'));
+  const base = withAnchor(pick('logistica', 'base'));
+  const hi = withAnchor(pick('logistica', 'otimista'));
+  const gomp = withAnchor(pick('gompertz', 'base'));
+  const x = base.map(r => r.periodo);
+  const xAll = [real[0].periodo, x[x.length - 1]];
+
+  safePlot('chart-proj-customers', [
+    ...bandTraces(x, values(lo, 'clientes_mi'), values(hi, 'clientes_mi'), 'Faixa p5–p95 (logística)', ' mi'),
+    {
+      type: 'scatter', mode: 'lines', x, y: values(base, 'clientes_mi'), name: 'Logística · base',
+      line: { color: SCEN_COLORS.base, width: 3, dash: 'dash' },
+      hovertemplate: '<b>%{x}</b><br>Logística (base): %{y:.1f} mi<extra></extra>',
+    },
+    {
+      type: 'scatter', mode: 'lines', x, y: values(gomp, 'clientes_mi'), name: 'Gompertz (alternativo)',
+      line: { color: MUTED, width: 2, dash: 'dot' },
+      hovertemplate: '<b>%{x}</b><br>Gompertz: %{y:.1f} mi<extra></extra>',
+    },
+    {
+      type: 'scatter', mode: 'lines+markers', x: values(real, 'periodo'), y: values(real, 'clientes_mi'), name: 'Real',
+      line: { color: PURPLE_DARK, width: 3 }, marker: { size: 8 },
+      hovertemplate: '<b>%{x}</b><br>Real: %{y:.1f} mi<extra></extra>',
+    },
+  ], layout({
+    yaxis: { title: 'mi de clientes (BR + MX + CO)', gridcolor: GRID },
+    xaxis: { type: 'date', gridcolor: GRID },
+    legend: { y: -0.14, yanchor: 'top' },
+    margin: { l: 55, r: 22, t: 16, b: 96 },
+    hovermode: 'x unified',
+    shapes: [{ type: 'line', xref: 'x', yref: 'y', x0: xAll[0], x1: xAll[1], y0: s.teto_mi.base, y1: s.teto_mi.base,
+      line: { color: SCEN_COLORS.pessimista, width: 1.5, dash: 'longdashdot' } }],
+    annotations: [{ xref: 'x', yref: 'y', x: xAll[0], y: s.teto_mi.base, xanchor: 'left', yanchor: 'bottom', showarrow: false,
+      text: `Teto logístico: ${fmt1.format(s.teto_mi.base)} mi`, font: { size: 11, color: SCEN_COLORS.pessimista } }],
+  }));
+
+  setNodeText('proj-customers-copy',
+    `Teto estimado de ${fmt1.format(s.teto_mi.base)} mi (faixa ${fmt1.format(s.teto_mi.pessimista)}–${fmt1.format(s.teto_mi.otimista)}); `
+    + `os ${fmt1.format(s.ultimo_real.clientes_mi)} mi do ${s.ultimo_real.trimestre} já são ${fmt1.format(s.pct_do_teto_no_ultimo_real)}% do teto. `
+    + `4T28: ${fmt1.format(s.clientes_2028_mi.base)} mi (Gompertz: ${fmt1.format(s.clientes_2028_mi.gompertz)} mi). ${s.nota}`);
+}
+
+function renderProjFinancials(p) {
+  const rows = p.financials.series.filter(r => r.granularidade === 'anual');
+  const real = rows.filter(r => r.tipo === 'real');
+  const proj = scen => rows.filter(r => r.tipo !== 'real' && r.cenario === scen);
+  const base = proj('base'), lo = proj('pessimista'), hi = proj('otimista');
+  const x = [...values(real, 'periodo'), ...values(base, 'periodo').map(l => (l.includes('*') ? l.split(' ')[0] : l))];
+  const nReal = real.length;
+  const patterns = x.map((_, i) => (i < nReal ? '' : '/'));
+  const series = key => [...values(real, key), ...values(base, key)];
+  const errs = key => ({
+    type: 'data', symmetric: false, color: MUTED, thickness: 1.5, width: 5,
+    array: [...real.map(() => null), ...base.map((r, i) => hi[i][key] - r[key])],
+    arrayminus: [...real.map(() => null), ...base.map((r, i) => r[key] - lo[i][key])],
+  });
+  const hoverData = key => [...real.map(r => [r[key], r[key]]), ...base.map((r, i) => [lo[i][key], hi[i][key]])];
+
+  safePlot('chart-proj-financials', [
+    {
+      type: 'bar', x, y: series('receita_usd_b'), name: 'Receita',
+      marker: { color: PURPLE, pattern: { shape: patterns, fillmode: 'overlay', fgcolor: '#fff', solidity: 0.35 } },
+      error_y: errs('receita_usd_b'), customdata: hoverData('receita_usd_b'),
+      hovertemplate: '<b>%{x}</b><br>Receita: US$ %{y:.2f} bi<br>Faixa: %{customdata[0]:.1f}–%{customdata[1]:.1f}<extra></extra>',
+    },
+    {
+      type: 'bar', x, y: series('lucro_liquido_usd_b'), name: 'Lucro líquido IFRS',
+      marker: { color: PURPLE_DARK, pattern: { shape: patterns, fillmode: 'overlay', fgcolor: '#fff', solidity: 0.35 } },
+      error_y: errs('lucro_liquido_usd_b'), customdata: hoverData('lucro_liquido_usd_b'),
+      hovertemplate: '<b>%{x}</b><br>Lucro: US$ %{y:.2f} bi<br>Faixa: %{customdata[0]:.1f}–%{customdata[1]:.1f}<extra></extra>',
+    },
+  ], layout({
+    barmode: 'group', bargap: 0.25, bargroupgap: 0.08,
+    xaxis: { type: 'category', gridcolor: GRID },
+    yaxis: { title: 'US$ bilhões', gridcolor: GRID, zerolinecolor: '#BEB6C2' },
+    shapes: [{ type: 'line', xref: 'x', yref: 'paper', x0: nReal - 0.5, x1: nReal - 0.5, y0: 0, y1: 1, line: { color: MUTED, width: 1, dash: 'dot' } }],
+    annotations: [{ xref: 'x', yref: 'paper', x: nReal - 0.45, y: 1, xanchor: 'left', yanchor: 'top', text: 'Projeção →', showarrow: false, font: { size: 11, color: MUTED } }],
+  }));
+
+  const s = p.financials.summary;
+  const last = Object.keys(s.por_ano).slice(-1)[0];
+  const y = s.por_ano[last];
+  const pr = s.premissas;
+  setNodeText('proj-financials-copy',
+    `Receita = ativos × ARPAC × meses, partindo do ${s.ponto_de_partida.janela} (US$ ${fmt2.format(s.ponto_de_partida.receita_usd_b)} bi). `
+    + `${last}: receita US$ ${fmt1.format(y.pessimista.receita_usd_b)}–${fmt1.format(y.otimista.receita_usd_b)} bi e lucro US$ ${fmt1.format(y.pessimista.lucro_liquido_usd_b)}–${fmt1.format(y.otimista.lucro_liquido_usd_b)} bi `
+    + `(ARPAC +${fmt1.format(pr.arpac_crescimento_pct.pessimista)}% a +${fmt1.format(pr.arpac_crescimento_pct.otimista)}% a.a.; margem ${fmt1.format(pr.margem_pct.pessimista)}%–${fmt1.format(pr.margem_pct.otimista)}%). ${s.nota}`);
+}
+
+function renderProjCapital(p) {
+  const rows = p.capital.series;
+  const s = p.capital.summary;
+  const real = rows.filter(r => r.tipo === 'real' && r.periodo >= '2023-12-31');
+  const lastReal = real[real.length - 1];
+  const traces = [{
+    type: 'scatter', mode: 'lines+markers', x: values(real, 'periodo'), y: values(real, 'basileia_pct'), name: 'Real (Pilar 3)',
+    line: { color: PURPLE_DARK, width: 3 }, marker: { size: 8 },
+    hovertemplate: '<b>%{x|%m/%Y}</b><br>Basileia real: %{y:.2f}%<extra></extra>',
+  }];
+  const annotations = [];
+  ['moderado', 'base', 'acelerado'].forEach(scen => {
+    const pr = [lastReal, ...rows.filter(r => r.tipo === 'projecao' && r.cenario === scen)];
+    const label = `${scen[0].toUpperCase()}${scen.slice(1)} (RWA +${fmt1.format(s.premissas.rwa_crescimento_anual_pct[scen])}% a.a.)`;
+    traces.push({
+      type: 'scatter', mode: 'lines', x: values(pr, 'periodo'), y: values(pr, 'basileia_pct'), name: label,
+      line: { color: CAPITAL_COLORS[scen], width: 2.5, dash: scen === 'base' ? 'dash' : scen === 'acelerado' ? 'dashdot' : 'dot' },
+      hovertemplate: `<b>%{x|%m/%Y}</b><br>${label}: %{y:.2f}%<extra></extra>`,
+    });
+    const end = pr[pr.length - 1];
+    annotations.push({ x: end.periodo, y: end.basileia_pct, text: `${fmt1.format(end.basileia_pct)}%`, xanchor: 'left', showarrow: false, font: { size: 11, color: '#17131A' } });
+  });
+  const x0 = real[0].periodo;
+  const x1 = rows[rows.length - 1].periodo;
+  const shapes = [];
+  [[s.gatilhos_pct.interno_ilustrativo, WARNING_AMBER, '⚠ 12% · gatilho interno (ilustrativo)'],
+   [s.gatilhos_pct.minimo_mais_colchao, NEGATIVE, '⛔ 10,5% · mínimo + colchão (BC)']].forEach(([yv, color, text]) => {
+    shapes.push({ type: 'line', xref: 'x', yref: 'y', x0, x1, y0: yv, y1: yv, line: { color, width: 1.5, dash: 'longdash' } });
+    annotations.push({ xref: 'x', yref: 'y', x: x0, y: yv, xanchor: 'left', yanchor: 'bottom', showarrow: false, text, font: { size: 11, color } });
+  });
+
+  safePlot('chart-proj-capital', traces, layout({
+    yaxis: { title: 'Índice de Basileia (%)', ticksuffix: '%', gridcolor: GRID, range: [9, 20] },
+    xaxis: { type: 'date', gridcolor: GRID },
+    legend: { y: -0.14, yanchor: 'top' },
+    margin: { l: 55, r: 48, t: 16, b: 96 },
+    annotations,
+    shapes,
+  }));
+
+  const c = s.cruzamentos;
+  setNodeText('proj-capital-copy',
+    `Basileia de ${fmt2.format(s.ultimo_real.basileia_pct)}% no ${s.ultimo_real.trimestre} (PR R$ ${fmt1.format(s.ultimo_real.pr_brl_b)} bi / RWA R$ ${fmt1.format(s.ultimo_real.rwa_brl_b)} bi). `
+    + `PR cresce ${fmt1.format(s.premissas.pr_crescimento_anual_pct.usado_em_todos_os_cenarios)}% a.a. em todos os cenários. `
+    + `12%: acelerado ${c.acelerado.gatilho_12.ate_2028} (extrapolação: ${c.acelerado.gatilho_12.extrapolacao}); `
+    + `10,5%: acelerado ${c.acelerado.minimo_10_5.ate_2028} (extrapolação: ${c.acelerado.minimo_10_5.extrapolacao}). ${s.nota}`);
+}
+
+function renderProjStock(p) {
+  const rows = p.stock_fan.series;
+  const s = p.stock_fan.summary;
+  const tickers = Object.keys(s.ativos);
+  const wrap = document.getElementById('proj-ticker-toggle');
+  let active = tickers.includes('NU') ? 'NU' : tickers[0];
+
+  function draw() {
+    const r = rows.filter(row => row.ticker === active);
+    const real = r.filter(row => row.tipo === 'real');
+    const lastReal = real[real.length - 1];
+    const q = cen => [{ data: lastReal.data, preco: lastReal.preco }, ...r.filter(row => row.cenario === cen)];
+    const p05 = q('p05'), p50 = q('p50'), p95 = q('p95');
+    const x = values(p50, 'data');
+    const color = TICKER_COLORS[active] || PURPLE;
+    const a = s.ativos[active];
+    safePlot('chart-proj-stock', [
+      ...bandTraces(x, values(p05, 'preco'), values(p95, 'preco'), 'Faixa p5–p95', ''),
+      {
+        type: 'scatter', mode: 'lines', x, y: values(p50, 'preco'), name: 'Mediana (p50)',
+        line: { color: SCEN_COLORS.base, width: 2.5, dash: 'dash' },
+        hovertemplate: '<b>%{x}</b><br>Mediana: US$ %{y:.2f}<extra></extra>',
+      },
+      {
+        type: 'scatter', mode: 'lines', x: values(real, 'data'), y: values(real, 'preco'), name: `${active} · real (6 meses)`,
+        line: { color, width: 2.5 },
+        hovertemplate: '<b>%{x}</b><br>Fechamento: US$ %{y:.2f}<extra></extra>',
+      },
+    ], layout({
+      yaxis: { title: 'US$ por ação (ADR)', gridcolor: GRID },
+      xaxis: { type: 'date', gridcolor: GRID },
+      hovermode: 'x unified',
+      annotations: [
+        { x: x[x.length - 1], y: a.dia_final.p95, text: `p95 US$ ${fmt2.format(a.dia_final.p95)}`, xanchor: 'right', yanchor: 'bottom', showarrow: false, font: { size: 11 } },
+        { x: x[x.length - 1], y: a.dia_final.p05, text: `p5 US$ ${fmt2.format(a.dia_final.p05)}`, xanchor: 'right', yanchor: 'top', showarrow: false, font: { size: 11 } },
+      ],
+    }));
+    const vols = tickers.map(t => `${t} ${fmt1.format(s.ativos[t].vol_anualizada_pct)}%`).join(' · ');
+    setNodeText('proj-stock-copy',
+      `${active}: em ~6 meses, 90% das trajetórias ficam entre US$ ${fmt2.format(a.dia_final.p05)} (${signedPct(a.variacao_dia_final_pct.p05)}) e US$ ${fmt2.format(a.dia_final.p95)} (${signedPct(a.variacao_dia_final_pct.p95)}), partindo de US$ ${fmt2.format(a.ultimo_preco)} em ${a.ultima_data}. `
+      + `Volatilidade anualizada: ${vols}. Método: ${s.metodo}.`);
+  }
+
+  if (wrap) {
+    wrap.innerHTML = tickers.map(t => `<button type="button" class="ticker-chip${t === active ? ' active' : ''}" data-ticker="${escapeHtml(t)}" aria-pressed="${t === active}">${escapeHtml(t)}</button>`).join('');
+    wrap.querySelectorAll('button[data-ticker]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        active = btn.getAttribute('data-ticker');
+        wrap.querySelectorAll('button[data-ticker]').forEach(b => {
+          const on = b === btn;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        draw();
+      });
+    });
+  }
+  draw();
+  const disc = document.getElementById('proj-stock-disclaimer');
+  if (disc) disc.innerHTML = `<strong>Aviso:</strong> ${escapeHtml(s.aviso)} ${escapeHtml(s.datas_nota)}`;
+}
+
+function renderProjBacktest(p) {
+  const b = p.backtest.summary;
+  const card = (id, key, unit) => {
+    const r = b[key];
+    if (!r) return;
+    setNodeText(id, signedPct(r.erro_pct));
+    setNodeText(`${id}-note`, `previsto ${fmt1.format(r.previsto)} vs. real ${fmt1.format(r.real)} ${unit}${r.real_dentro_da_faixa ? ' · real dentro da faixa' : ''}`);
+  };
+  card('bt-customers', 'clientes', 'mi');
+  card('bt-revenue', 'receita', 'US$ bi');
+  card('bt-profit', 'lucro', 'US$ bi');
+  const cov = b.acao_cobertura;
+  if (cov && cov.total) {
+    setNodeText('bt-coverage', `${fmt0.format(cov.total.taxa_acerto_pct)}%`);
+    const variant = cov.variante ? ` · com tendência histórica: ${fmt0.format(cov.variante.total.taxa_acerto_pct)}%` : '';
+    setNodeText('bt-coverage-note', `${cov.total.acertos}/${cov.total.janelas} janelas (nominal ${fmt0.format(cov.cobertura_nominal_pct)}%)${variant}`);
+  }
+  setNodeText('bt-explanation',
+    `Dados até ${b.dados_ate} → previsão de ${b.ano_alvo}. Melhor modelo de clientes no backtest: ${({ logistica: 'logística', gompertz: 'Gompertz', linear: 'linear' })[b.melhor_modelo_clientes_backtest] || b.melhor_modelo_clientes_backtest}. ${b.explicacao_lucro || ''}`);
+}
+
+function renderProjNotes(p) {
+  const body = document.getElementById('proj-assumptions-table');
+  if (body) {
+    body.innerHTML = p.assumptions.map(r => `
+      <tr><td><strong>${escapeHtml(r.bloco)}</strong></td><td>${escapeHtml(r.premissa)}</td><td>${escapeHtml(r.valor)}</td><td>${escapeHtml(r.justificativa)}</td></tr>
+    `).join('');
+  }
+  const lim = document.getElementById('proj-limitations');
+  if (lim) {
+    lim.innerHTML = p.limitations.map(l => `<div><strong>${escapeHtml(l.titulo)}.</strong><span>${escapeHtml(l.texto)}</span></div>`).join('');
+  }
+}
+
+function renderProjections(data) {
+  const p = data.projections;
+  if (!p) {
+    const section = document.getElementById('projecoes');
+    if (section) section.hidden = true;
+    return;
+  }
+  renderProjCustomers(p);
+  renderProjFinancials(p);
+  renderProjCapital(p);
+  renderProjStock(p);
+  renderProjBacktest(p);
+  renderProjNotes(p);
+}
+
 function renderSources(data) {
   const body = document.getElementById('source-table');
   body.innerHTML = data.sources.map(row => `
@@ -727,6 +1008,7 @@ async function init() {
     renderProfitability(data, currentView);
     renderRisk(data);
     renderCustomer(data);
+    renderProjections(data);
     renderSources(data);
   } catch (error) {
     console.error('Falha ao carregar dashboard:', error);

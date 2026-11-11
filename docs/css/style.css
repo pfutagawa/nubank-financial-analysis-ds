@@ -232,6 +232,19 @@ footer a { color: #fff; font-weight: 700; text-decoration: none; white-space: no
 .js-plotly-plot .plotly .modebar { opacity: .12; transition: opacity .2s ease; }
 .js-plotly-plot:hover .plotly .modebar { opacity: .8; }
 
+/* Projeções (Sprint 4) */
+.proj-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 4px; color: var(--muted); font-size: .8rem; }
+.proj-badge { display: inline-flex; padding: 5px 10px; border-radius: 999px; border: 1.5px dashed var(--purple); color: var(--purple-dark); background: #fff; font-size: .7rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.proj-ticker-toggle { margin: 4px 0 2px; }
+.proj-ticker-toggle button { font: inherit; }
+.proj-backtest { margin-top: 16px; padding: 21px; }
+.proj-backtest .mini-metrics { margin: 14px 0 6px; }
+.mini-metrics.four { grid-template-columns: repeat(4, 1fr); }
+.mini-metrics small { display: block; margin-top: 4px; color: var(--muted); font-size: .76rem; }
+.proj-notes .source-panel { margin-top: 0; }
+.limitations.single { grid-template-columns: 1fr; }
+.limitations.single div { flex-direction: column; gap: 3px; }
+
 @media (max-width: 1000px) {
   nav { display: none; }
   .github-link { margin-left: auto; }
@@ -240,6 +253,7 @@ footer a { color: #fff; font-weight: 700; text-decoration: none; white-space: no
   .metric-grid { grid-template-columns: repeat(2, 1fr); }
   .section-head { grid-template-columns: 1fr; gap: 14px; }
   .chart-grid.two, .chart-grid.split, .chart-grid.customer-grid { grid-template-columns: 1fr; }
+  .mini-metrics.four { grid-template-columns: 1fr 1fr; }
   .method-grid { grid-template-columns: repeat(2, 1fr); }
 }
 
@@ -252,6 +266,7 @@ footer a { color: #fff; font-weight: 700; text-decoration: none; white-space: no
   .hero h1 { font-size: clamp(2.35rem, 13vw, 3.3rem); }
   .hero-question { padding: 18px 0 0; border-left: 0; border-top: 1px solid rgba(255,255,255,.25); }
   .metric-grid, .mini-metrics, .method-grid, .limitations { grid-template-columns: 1fr; }
+  .mini-metrics.four { grid-template-columns: 1fr 1fr; }
   .section { padding-top: 76px; padding-bottom: 76px; }
   .section-head h2 { font-size: 2.35rem; }
   .chart-panel { padding: 18px 10px 7px; }

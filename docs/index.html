@@ -25,6 +25,7 @@
         <a href="#rentabilidade">Rentabilidade</a>
         <a href="#risco">Risco</a>
         <a href="#clientes">Clientes</a>
+        <a href="#projecoes">Projeções</a>
         <a href="#metodologia">Metodologia</a>
       </nav>
       <a class="github-link" href="https://github.com/pfutagawa/nubank-financial-analysis-ds" target="_blank" rel="noreferrer">Ver código</a>
@@ -329,10 +330,98 @@
       </div>
     </section>
 
+    <section class="section shell" id="projecoes">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow dark">05 · Projeções por cenários (2026*–2028)</p>
+          <h2>O crédito gera a receita, mas consome capital</h2>
+        </div>
+        <p>Quatro perguntas, quatro modelos simples e explicáveis: até onde a base cresce, se o lucro se sustenta, quanto fôlego de capital resta e qual o risco da ação. Toda saída é uma <strong>faixa de cenários</strong> (pessimista, base, otimista), nunca um número único.</p>
+      </div>
+
+      <div class="proj-legend" aria-label="Convenção visual das projeções">
+        <span class="proj-badge">Projeção</span>
+        <span>Linha sólida = dado real · linha tracejada = projeção (cenário base) · área sombreada = faixa entre cenários / percentis 5–95.</span>
+      </div>
+
+      <div class="chart-grid two">
+        <article class="panel chart-panel">
+          <div class="panel-copy">
+            <h3>1 · Teto de clientes (curva logística)</h3>
+            <p id="proj-customers-copy">Base total de clientes (mi) com faixa p5–p95 do bootstrap e Gompertz como modelo alternativo.</p>
+          </div>
+          <div id="chart-proj-customers" class="chart" role="img" aria-label="Gráfico da projeção de clientes com faixa de cenários"></div>
+        </article>
+        <article class="panel chart-panel">
+          <div class="panel-copy">
+            <h3>2 · Receita e lucro por cenários (US$ bi)</h3>
+            <p id="proj-financials-copy">Anos fechados (sólidos) e projeções no cenário base (hachuradas; 2026* = realizado até 2T26 + projeção), com barra do pessimista ao otimista.</p>
+          </div>
+          <div id="chart-proj-financials" class="chart" role="img" aria-label="Gráfico de receita e lucro projetados por cenário"></div>
+        </article>
+      </div>
+
+      <div class="chart-grid two">
+        <article class="panel chart-panel">
+          <div class="panel-copy">
+            <h3>3 · Fôlego de capital (Índice de Basileia, R$)</h3>
+            <p id="proj-capital-copy">Simulação mecânica de PR/RWA por velocidade do crédito, com o gatilho interno de 12% e o mínimo + colchão de 10,5%.</p>
+          </div>
+          <div id="chart-proj-capital" class="chart" role="img" aria-label="Gráfico da simulação do Índice de Basileia com linhas de 10,5% e 12%"></div>
+        </article>
+        <article class="panel chart-panel">
+          <div class="panel-copy">
+            <h3>4 · Faixa de risco da ação (Monte Carlo, ~6 meses)</h3>
+            <p id="proj-stock-copy">10 mil trajetórias de 126 pregões por bootstrap dos retornos diários: percentis 5, 50 e 95.</p>
+          </div>
+          <div class="ticker-chips proj-ticker-toggle" id="proj-ticker-toggle" role="group" aria-label="Escolha do ativo para o leque de risco"></div>
+          <div id="chart-proj-stock" class="chart" role="img" aria-label="Gráfico em leque da faixa de risco da ação"></div>
+        </article>
+      </div>
+
+      <div class="callout warning" id="proj-stock-disclaimer"><strong>Aviso:</strong> medida de risco, não previsão de preço nem recomendação de investimento.</div>
+
+      <article class="panel proj-backtest">
+        <div class="panel-copy">
+          <h3>Backtest: o modelo teria acertado 2025?</h3>
+          <p id="proj-backtest-copy">Modelos reajustados só com dados até 2024 e comparados com o 2025 real (cenário base). A faixa do Monte Carlo foi testada em janelas passadas.</p>
+        </div>
+        <div class="mini-metrics four" aria-label="Resultado do backtest">
+          <article><span>Clientes 2025</span><strong id="bt-customers">—</strong><small id="bt-customers-note"></small></article>
+          <article><span>Receita 2025</span><strong id="bt-revenue">—</strong><small id="bt-revenue-note"></small></article>
+          <article><span>Lucro 2025</span><strong id="bt-profit">—</strong><small id="bt-profit-note"></small></article>
+          <article><span>Cobertura faixa 5–95%</span><strong id="bt-coverage">—</strong><small id="bt-coverage-note"></small></article>
+        </div>
+        <p class="view-footnote" id="bt-explanation"></p>
+      </article>
+
+      <div class="chart-grid two proj-notes">
+        <article class="panel source-panel">
+          <div class="panel-copy">
+            <h3>Premissas (derivadas dos dados)</h3>
+            <p>Definidas em <code>src/projection_assumptions.py</code>; valores calculados a partir dos CSVs versionados. Seed fixa = 42.</p>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Bloco</th><th>Premissa</th><th>Valor</th><th>Justificativa</th></tr></thead>
+              <tbody id="proj-assumptions-table"></tbody>
+            </table>
+          </div>
+        </article>
+        <article class="panel source-panel">
+          <div class="panel-copy">
+            <h3>Limitações</h3>
+            <p>O que estas projeções <strong>não</strong> dizem.</p>
+          </div>
+          <div class="limitations single" id="proj-limitations"></div>
+        </article>
+      </div>
+    </section>
+
     <section class="section shell" id="metodologia">
       <div class="section-head">
         <div>
-          <p class="eyebrow dark">05 · Metodologia e arquitetura</p>
+          <p class="eyebrow dark">06 · Metodologia e arquitetura</p>
           <h2>Dados primeiro, apresentação depois</h2>
         </div>
         <p>O produto público e o dashboard Streamlit consomem a mesma camada tratada (2021–2026*). Os arquivos brutos e processados necessários são versionados no próprio repositório.</p>
