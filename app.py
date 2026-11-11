@@ -419,13 +419,14 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_market, tab_overview, tab_profit, tab_risk, tab_customer, tab_method = st.tabs(
+tab_market, tab_overview, tab_profit, tab_risk, tab_customer, tab_proj, tab_method = st.tabs(
     [
         "Mercado e Cotações (MongoDB)",
         "Visão geral (2021–2026*)",
         "Rentabilidade e eficiência",
         "Capital e risco",
         "Experiência do cliente",
+        "Projeções",
         "Metodologia",
     ]
 )
@@ -1127,6 +1128,177 @@ with tab_customer:
                 fig.update_xaxes(dtick=1)
                 fig.update_yaxes(gridcolor=GRID)
                 st.plotly_chart(fig, use_container_width=True)
+
+# ---------------------------------------------------------------------------
+# Projeções por cenários (Sprint 4) — mesma camada usada pelo GitHub Pages
+# ---------------------------------------------------------------------------
+SCEN_COLORS = {"pessimista": "#4E0F80", "base": "#8A1CD6", "otimista": "#B06FDB"}
+CAPITAL_COLORS = {"acelerado": "#4E0F80", "base": "#8A1CD6", "moderado": "#B06FDB"}
+BAND_FILL = "rgba(138, 28, 214, 0.14)"
+
+
+@st.cache_data(ttl=3600, show_spinner="Calculando projeções (seed 42)…")
+def get_projections() -> dict:
+    """Executa src/projections.run_all sem gravar arquivos (snapshot versionado de cotações)."""
+    from src.projections import run_all
+
+    return run_all(write=False)
+
+
+def _proj_layout(fig: go.Figure, title: str, yaxis_title: str, **extra) -> None:
+    fig.update_layout(
+        title=title, yaxis_title=yaxis_title, template="plotly_white", height=440,
+        legend=dict(orientation="h", y=-0.15, yanchor="top", x=0),
+        margin=dict(l=20, r=40, t=60, b=20), **extra,
+    )
+    fig.update_xaxes(gridcolor=GRID)
+    fig.update_yaxes(gridcolor=GRID)
+
+
+def _band(fig: go.Figure, x, lo, hi, name: str) -> None:
+    fig.add_trace(go.Scatter(x=x, y=hi, mode="lines", line=dict(width=0), hoverinfo="skip", showlegend=False))
+    fig.add_trace(go.Scatter(x=x, y=lo, mode="lines", line=dict(width=0), fill="tonexty", fillcolor=BAND_FILL, name=name))
+
+
+with tab_proj:
+    st.markdown("## Projeções por cenários (2026*–2028): o crédito gera a receita, mas consome capital")
+    st.markdown(
+        "<span class='source-chip'>src/projections.py · premissas em src/projection_assumptions.py · seed 42</span>",
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Toda saída é uma faixa de cenários (pessimista, base, otimista), nunca um número único. "
+        "Linha sólida = real · tracejado = projeção · área sombreada = faixa entre cenários / percentis 5–95."
+    )
+    try:
+        proj = get_projections()
+    except Exception as exc:  # noqa: BLE001 - a aba não pode derrubar o app
+        proj = None
+        st.error(f"Não foi possível calcular as projeções ({type(exc).__name__}). Rode `python -m src.projections`.")
+
+    if proj:
+        cs, fs, ks, ss = (proj[k]["summary"] for k in ("customers", "financials", "capital", "stock_fan"))
+        bt = proj["backtest"]["summary"]
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Teto de clientes (logística)", f"{cs['teto_mi']['base']:.1f} mi",
+                  f"faixa {cs['teto_mi']['pessimista']:.1f}–{cs['teto_mi']['otimista']:.1f}", delta_color="off")
+        last_year = list(fs["por_ano"].keys())[-1]
+        ly = fs["por_ano"][last_year]
+        m2.metric(f"Lucro {last_year} (base)", f"US$ {ly['base']['lucro_liquido_usd_b']:.1f} bi",
+                  f"faixa {ly['pessimista']['lucro_liquido_usd_b']:.1f}–{ly['otimista']['lucro_liquido_usd_b']:.1f}", delta_color="off")
+        m3.metric("Basileia 4T28 (acelerado)", f"{ks['basileia_4t28_pct']['acelerado']:.1f}%",
+                  f"hoje {ks['ultimo_real']['basileia_pct']:.2f}% ({ks['ultimo_real']['trimestre']})", delta_color="off")
+        m4.metric("Volatilidade NU (anual)", f"{ss['ativos']['NU']['vol_anualizada_pct']:.1f}%",
+                  f"ITUB {ss['ativos']['ITUB']['vol_anualizada_pct']:.1f}% · BBD {ss['ativos']['BBD']['vol_anualizada_pct']:.1f}%", delta_color="off")
+
+        left, right = st.columns(2)
+        with left:
+            cdf = pd.DataFrame(proj["customers"]["series"])
+            real = cdf[cdf["tipo"] == "real"]
+            anchor = real.iloc[[-1]][["periodo", "clientes_mi"]]
+
+            def _cust(modelo, cenario):
+                d = cdf[(cdf["modelo"] == modelo) & (cdf["cenario"] == cenario) & (cdf["tipo"] == "projecao")]
+                return pd.concat([anchor, d[["periodo", "clientes_mi"]]])
+
+            fig = go.Figure()
+            lo, base_c, hi, gomp = _cust("logistica", "pessimista"), _cust("logistica", "base"), _cust("logistica", "otimista"), _cust("gompertz", "base")
+            _band(fig, base_c["periodo"], lo["clientes_mi"], hi["clientes_mi"], "Faixa p5–p95 (logística)")
+            fig.add_trace(go.Scatter(x=base_c["periodo"], y=base_c["clientes_mi"], name="Logística · base", line=dict(color=SCEN_COLORS["base"], width=3, dash="dash")))
+            fig.add_trace(go.Scatter(x=gomp["periodo"], y=gomp["clientes_mi"], name="Gompertz (alternativo)", line=dict(color=MUTED, width=2, dash="dot")))
+            fig.add_trace(go.Scatter(x=real["periodo"], y=real["clientes_mi"], name="Real", mode="lines+markers", line=dict(color=NU_DARK, width=3)))
+            fig.add_hline(y=cs["teto_mi"]["base"], line_dash="dashdot", line_color=SCEN_COLORS["pessimista"],
+                          annotation_text=f"Teto logístico: {cs['teto_mi']['base']:.1f} mi", annotation_position="top left")
+            _proj_layout(fig, "1 · Teto de clientes (base total BR + MX + CO)", "mi de clientes")
+            st.plotly_chart(fig, use_container_width=True)
+            st.caption(f"{cs['nota']} Gompertz erra menos dentro da amostra (teto mais alto); a logística erra menos no backtest de 2025.")
+
+        with right:
+            fdf = pd.DataFrame(proj["financials"]["series"])
+            fdf = fdf[fdf["granularidade"] == "anual"]
+            freal = fdf[fdf["tipo"] == "real"]
+            fsc = {c: fdf[(fdf["tipo"] != "real") & (fdf["cenario"] == c)].reset_index(drop=True) for c in ("pessimista", "base", "otimista")}
+            labels = list(freal["periodo"]) + [p.split(" ")[0] for p in fsc["base"]["periodo"]]
+            fig = go.Figure()
+            for key, name, color in (("receita_usd_b", "Receita", NU_PURPLE), ("lucro_liquido_usd_b", "Lucro líquido IFRS", NU_DARK)):
+                y = list(freal[key]) + list(fsc["base"][key])
+                err_plus = [None] * len(freal) + list(fsc["otimista"][key] - fsc["base"][key])
+                err_minus = [None] * len(freal) + list(fsc["base"][key] - fsc["pessimista"][key])
+                fig.add_trace(go.Bar(
+                    x=labels, y=y, name=name,
+                    marker=dict(color=color, pattern=dict(shape=[""] * len(freal) + ["/"] * len(fsc["base"]), fillmode="overlay", fgcolor="#fff", solidity=0.35)),
+                    error_y=dict(type="data", symmetric=False, array=err_plus, arrayminus=err_minus, color=MUTED),
+                ))
+            fig.add_vline(x=len(freal) - 0.5, line_dash="dot", line_color=MUTED)
+            _proj_layout(fig, "2 · Receita e lucro por cenários (hachurado = projeção)", "US$ bilhões", barmode="group")
+            fig.update_xaxes(type="category")
+            st.plotly_chart(fig, use_container_width=True)
+            st.caption(fs["nota"])
+
+        left, right = st.columns(2)
+        with left:
+            kdf = pd.DataFrame(proj["capital"]["series"])
+            kreal = kdf[(kdf["tipo"] == "real") & (kdf["periodo"] >= "2023-12-31")]
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=kreal["periodo"], y=kreal["basileia_pct"], name="Real (Pilar 3)", mode="lines+markers", line=dict(color=NU_DARK, width=3)))
+            dashes = {"moderado": "dot", "base": "dash", "acelerado": "dashdot"}
+            for scen in ("moderado", "base", "acelerado"):
+                d = pd.concat([kreal.iloc[[-1]], kdf[(kdf["tipo"] == "projecao") & (kdf["cenario"] == scen)]])
+                fig.add_trace(go.Scatter(
+                    x=d["periodo"], y=d["basileia_pct"], mode="lines",
+                    name=f"{scen.capitalize()} (RWA +{ks['premissas']['rwa_crescimento_anual_pct'][scen]:.1f}% a.a.)",
+                    line=dict(color=CAPITAL_COLORS[scen], width=2.5, dash=dashes[scen]),
+                ))
+            fig.add_hline(y=ks["gatilhos_pct"]["interno_ilustrativo"], line_dash="longdash", line_color=PARTIAL_AMBER,
+                          annotation_text="⚠ 12% · gatilho interno (ilustrativo)", annotation_position="top left")
+            fig.add_hline(y=ks["gatilhos_pct"]["minimo_mais_colchao"], line_dash="longdash", line_color=NEGATIVE,
+                          annotation_text="⛔ 10,5% · mínimo + colchão (BC)", annotation_position="bottom left")
+            _proj_layout(fig, "3 · Fôlego de capital (Índice de Basileia, R$)", "%")
+            fig.update_yaxes(range=[9, 20], ticksuffix="%")
+            st.plotly_chart(fig, use_container_width=True)
+            cr = ks["cruzamentos"]
+            st.caption(
+                f"PR cresce {ks['premissas']['pr_crescimento_anual_pct']['usado_em_todos_os_cenarios']:.1f}% a.a. em todos os cenários. "
+                + " · ".join(f"{s_.capitalize()}: 12% {c['gatilho_12']['ate_2028']} (extrap. {c['gatilho_12']['extrapolacao']})" for s_, c in cr.items())
+                + f". {ks['nota']}"
+            )
+
+        with right:
+            sdf = pd.DataFrame(proj["stock_fan"]["series"])
+            ticker = st.radio("Ativo", list(ss["ativos"].keys()), horizontal=True, key="proj_ticker")
+            d = sdf[sdf["ticker"] == ticker]
+            sreal = d[d["tipo"] == "real"]
+            anchor = sreal.iloc[[-1]][["data", "preco"]]
+            q = {c: pd.concat([anchor, d[d["cenario"] == c][["data", "preco"]]]) for c in ("p05", "p50", "p95")}
+            fig = go.Figure()
+            _band(fig, q["p50"]["data"], q["p05"]["preco"], q["p95"]["preco"], "Faixa p5–p95")
+            fig.add_trace(go.Scatter(x=q["p50"]["data"], y=q["p50"]["preco"], name="Mediana (p50)", line=dict(color=SCEN_COLORS["base"], width=2.5, dash="dash")))
+            fig.add_trace(go.Scatter(x=sreal["data"], y=sreal["preco"], name=f"{ticker} · real (6 meses)", line=dict(color=TICKER_COLORS.get(ticker, NU_PURPLE), width=2.5)))
+            _proj_layout(fig, f"4 · Faixa de risco de {ticker} (Monte Carlo, 126 pregões)", "US$ por ação (ADR)")
+            st.plotly_chart(fig, use_container_width=True)
+            a = ss["ativos"][ticker]
+            st.caption(
+                f"90% das trajetórias entre US$ {a['dia_final']['p05']:.2f} e US$ {a['dia_final']['p95']:.2f} em ~6 meses "
+                f"(partindo de US$ {a['ultimo_preco']:.2f}); volatilidade anualizada {a['vol_anualizada_pct']:.1f}%. {ss['metodo']}."
+            )
+        st.warning(f"**Aviso:** {ss['aviso']}")
+
+        st.markdown("### Backtest: o modelo teria acertado 2025?")
+        b1, b2, b3, b4 = st.columns(4)
+        for col, key, label in ((b1, "clientes", "Clientes 2025"), (b2, "receita", "Receita 2025"), (b3, "lucro", "Lucro 2025")):
+            r = bt[key]
+            col.metric(label, f"{r['erro_pct']:+.1f}%", f"prev. {r['previsto']:.1f} vs. real {r['real']:.1f} {r['unidade']}", delta_color="off")
+        cov = bt["acao_cobertura"]
+        b4.metric("Cobertura faixa 5–95%", f"{cov['total']['taxa_acerto_pct']:.0f}%",
+                  f"{cov['total']['acertos']}/{cov['total']['janelas']} janelas · c/ tendência: {cov['variante']['total']['taxa_acerto_pct']:.0f}%", delta_color="off")
+        st.caption(f"Dados até {bt['dados_ate']} → previsão de {bt['ano_alvo']}. {bt.get('explicacao_lucro', '')}")
+        st.dataframe(pd.DataFrame(proj["backtest"]["rows"]), use_container_width=True, hide_index=True)
+
+        with st.expander("Premissas e limitações", expanded=False):
+            st.dataframe(pd.DataFrame(proj["assumptions"]), use_container_width=True, hide_index=True)
+            for lim in proj["limitations"]:
+                st.markdown(f"- **{lim['titulo']}.** {lim['texto']}")
 
 with tab_method:
     st.markdown("## Como o projeto foi construído (2021–2026*)")
