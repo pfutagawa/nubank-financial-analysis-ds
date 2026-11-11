@@ -1,0 +1,45 @@
+granularidade,ano,periodo,tipo,cenario,clientes_fim_mi,clientes_ativos_medios_mi,arpac_mensal_usd,receita_usd_b,margem_liquida_pct,lucro_liquido_usd_b,unidade,moeda
+anual,2021,2021,real,observado,53.9,,4.5,1.698,-9.73,-0.1653,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2022,2022,real,observado,74.6,,7.8,4.7922,-7.61,-0.3646,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2023,2023,real,observado,93.9,,9.6,8.029,12.84,1.0306,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2024,2024,real,observado,114.2,,11.1,11.517,17.12,1.9721,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2025,2025,real,observado,131.0,,13.3,15.7748,18.2,2.8717,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2026,3T26,projecao,pessimista,141.31,116.89,16.15,5.663,12.84,0.7269,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2026,4T26,projecao,pessimista,144.26,119.08,16.75,5.9841,12.84,0.7681,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,1T27,projecao,pessimista,146.92,121.42,17.37,6.3265,12.84,0.8121,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,2T27,projecao,pessimista,149.38,123.56,18.01,6.6748,12.84,0.8568,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,3T27,projecao,pessimista,151.67,125.54,18.67,7.0316,12.84,0.9026,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,4T27,projecao,pessimista,153.74,127.36,19.37,7.3991,12.84,0.9498,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,1T28,projecao,pessimista,155.6,128.99,20.09,7.7735,12.84,0.9978,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,2T28,projecao,pessimista,157.28,130.47,20.83,8.152,12.84,1.0464,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,3T28,projecao,pessimista,158.81,131.81,21.59,8.539,12.84,1.0961,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,4T28,projecao,pessimista,160.17,133.01,22.4,8.9381,12.84,1.1473,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2026,2026* (real 1T26–2T26 + projeção),parcial_real_mais_projecao,pessimista,144.26,117.99,16.45,22.1283,15.49,3.4275,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2027,2027P,projecao,pessimista,153.74,124.47,18.35,27.432,12.84,3.5212,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2028,2028P,projecao,pessimista,160.17,131.07,21.23,33.4026,12.84,4.2876,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2026,3T26,projecao,base,141.91,117.14,16.51,5.8028,17.66,1.025,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2026,4T26,projecao,base,145.01,119.65,17.28,6.2031,17.66,1.0957,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,1T27,projecao,base,147.82,122.11,18.08,6.6226,17.66,1.1698,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,2T27,projecao,base,150.44,124.37,18.91,7.0563,17.66,1.2464,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,3T27,projecao,base,152.87,126.48,19.78,7.5064,17.66,1.3259,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,4T27,projecao,base,155.1,128.42,20.7,7.9769,17.66,1.409,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,1T28,projecao,base,157.12,130.2,21.67,8.4638,17.66,1.495,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,2T28,projecao,base,158.95,131.8,22.67,8.963,17.66,1.5832,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,3T28,projecao,base,160.64,133.27,23.71,9.4804,17.66,1.6746,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,4T28,projecao,base,162.17,134.61,24.82,10.0222,17.66,1.7703,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2026,2026* (real 1T26–2T26 + projeção),parcial_real_mais_projecao,base,145.01,118.39,16.9,22.4871,18.02,4.0532,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2027,2027P,projecao,base,155.1,125.35,19.37,29.1621,17.66,5.1512,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2028,2028P,projecao,base,162.17,132.47,23.22,36.9293,17.66,6.5231,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2026,3T26,projecao,otimista,142.6,117.43,16.79,5.9152,18.67,1.1044,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2026,4T26,projecao,otimista,145.89,120.3,17.69,6.3854,18.67,1.1921,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,1T27,projecao,otimista,148.86,122.91,18.63,6.8703,18.67,1.2827,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,2T27,projecao,otimista,151.62,125.3,19.62,7.3757,18.67,1.377,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,3T27,projecao,otimista,154.25,127.55,20.66,7.9066,18.67,1.4762,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2027,4T27,projecao,otimista,156.63,129.64,21.77,8.4676,18.67,1.5809,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,1T28,projecao,otimista,158.83,131.55,22.94,9.0537,18.67,1.6903,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,2T28,projecao,otimista,160.83,133.3,24.16,9.6614,18.67,1.8038,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,3T28,projecao,otimista,162.67,134.9,25.44,10.2965,18.67,1.9223,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+trimestral,2028,4T28,projecao,otimista,164.35,136.37,26.81,10.9674,18.67,2.0476,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2026,2026* (real 1T26–2T26 + projeção),parcial_real_mais_projecao,otimista,145.89,118.86,17.24,22.7818,18.56,4.229,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2027,2027P,projecao,otimista,156.63,126.35,20.17,30.6203,18.67,5.7167,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD
+anual,2028,2028P,projecao,otimista,164.35,134.03,24.84,39.9791,18.67,7.464,receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%,USD

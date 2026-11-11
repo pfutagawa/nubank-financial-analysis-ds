@@ -1,0 +1,15 @@
+bloco,metrica,modelo,cenario,previsto,real,erro_pct,unidade,moeda,nota
+1_clientes,clientes_2025,logistica,pessimista,127.59,131.0,-2.6,mi de clientes,n/a,Modelos reajustados só com estoques anuais 2021–2024 (4 pontos).
+1_clientes,clientes_2025,logistica,base,130.17,131.0,-0.63,mi de clientes,n/a,Modelos reajustados só com estoques anuais 2021–2024 (4 pontos).
+1_clientes,clientes_2025,logistica,otimista,132.98,131.0,1.51,mi de clientes,n/a,Modelos reajustados só com estoques anuais 2021–2024 (4 pontos).
+1_clientes,clientes_2025,gompertz,base,131.94,131.0,0.72,mi de clientes,n/a,Modelos reajustados só com estoques anuais 2021–2024 (4 pontos).
+1_clientes,clientes_2025,linear,base,134.2,131.0,2.44,mi de clientes,n/a,Modelos reajustados só com estoques anuais 2021–2024 (4 pontos).
+2_financeiro,arpac_2025,ativos_x_arpac_x_margem,pessimista,12.8344,13.3,-3.5,US$/mês,USD,"Dados até 2024: atividade 83.0%, ARPAC com crescimento 15.6%/19.4%/23.1% (janela (2023, 2024)), margem 12.8%/15.0%/17.1% (janela (2023, 2024))."
+2_financeiro,receita_2025,ativos_x_arpac_x_margem,pessimista,15.4543,15.7748,-2.03,US$ bi,USD,"Dados até 2024: atividade 83.0%, ARPAC com crescimento 15.6%/19.4%/23.1% (janela (2023, 2024)), margem 12.8%/15.0%/17.1% (janela (2023, 2024))."
+2_financeiro,lucro_liquido_2025,ativos_x_arpac_x_margem,pessimista,1.9837,2.8717,-30.92,US$ bi,USD,"Dados até 2024: atividade 83.0%, ARPAC com crescimento 15.6%/19.4%/23.1% (janela (2023, 2024)), margem 12.8%/15.0%/17.1% (janela (2023, 2024))."
+2_financeiro,arpac_2025,ativos_x_arpac_x_margem,base,13.248,13.3,-0.39,US$/mês,USD,"Dados até 2024: atividade 83.0%, ARPAC com crescimento 15.6%/19.4%/23.1% (janela (2023, 2024)), margem 12.8%/15.0%/17.1% (janela (2023, 2024))."
+2_financeiro,receita_2025,ativos_x_arpac_x_margem,base,16.1223,15.7748,2.2,US$ bi,USD,"Dados até 2024: atividade 83.0%, ARPAC com crescimento 15.6%/19.4%/23.1% (janela (2023, 2024)), margem 12.8%/15.0%/17.1% (janela (2023, 2024))."
+2_financeiro,lucro_liquido_2025,ativos_x_arpac_x_margem,base,2.4151,2.8717,-15.9,US$ bi,USD,"Dados até 2024: atividade 83.0%, ARPAC com crescimento 15.6%/19.4%/23.1% (janela (2023, 2024)), margem 12.8%/15.0%/17.1% (janela (2023, 2024))."
+2_financeiro,arpac_2025,ativos_x_arpac_x_margem,otimista,13.6615,13.3,2.72,US$/mês,USD,"Dados até 2024: atividade 83.0%, ARPAC com crescimento 15.6%/19.4%/23.1% (janela (2023, 2024)), margem 12.8%/15.0%/17.1% (janela (2023, 2024))."
+2_financeiro,receita_2025,ativos_x_arpac_x_margem,otimista,16.8166,15.7748,6.6,US$ bi,USD,"Dados até 2024: atividade 83.0%, ARPAC com crescimento 15.6%/19.4%/23.1% (janela (2023, 2024)), margem 12.8%/15.0%/17.1% (janela (2023, 2024))."
+2_financeiro,lucro_liquido_2025,ativos_x_arpac_x_margem,otimista,2.8796,2.8717,0.27,US$ bi,USD,"Dados até 2024: atividade 83.0%, ARPAC com crescimento 15.6%/19.4%/23.1% (janela (2023, 2024)), margem 12.8%/15.0%/17.1% (janela (2023, 2024))."

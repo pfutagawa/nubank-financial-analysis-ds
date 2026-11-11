@@ -455,8 +455,252 @@ def project_capital(capital: pd.DataFrame | None = None) -> tuple[pd.DataFrame, 
 
 
 # ---------------------------------------------------------------------------
+# Bloco 2 — Receita e lucro por cenários (US$)
+# ---------------------------------------------------------------------------
+FIN_UNIT = "receita/lucro=US$ bi; clientes=mi; ARPAC=US$/mês; margem=%"
+
+
+def _min_med_max(values: list[float]) -> dict[str, float]:
+    arr = np.asarray(values, dtype=float)
+    return {"pessimista": float(arr.min()), "base": float(np.median(arr)), "otimista": float(arr.max())}
+
+
+def arpac_growth_by_year(annual: pd.DataFrame) -> dict[int, float]:
+    s = annual.set_index("year")["arpac_usd"].astype(float)
+    return {int(y): float(s.loc[y] / s.loc[y - 1] - 1.0) for y in s.index[1:]}
+
+
+def net_margin_by_year(annual: pd.DataFrame) -> dict[int, float]:
+    a = annual.set_index("year")
+    return {int(y): float(a.loc[y, "net_income_usd_b"] / a.loc[y, "revenue_usd_b"]) for y in a.index}
+
+
+def financial_assumptions(annual: pd.DataFrame, quarterly: pd.DataFrame) -> dict[str, Any]:
+    """Deriva das séries históricas a taxa de atividade, o crescimento do ARPAC, as margens e o ARPAC de partida."""
+    activity = float(annual.loc[annual["year"] == A.ACTIVITY_RATE_SOURCE_YEAR, "activity_rate_pct"].iloc[0]) / 100.0
+    g_hist = arpac_growth_by_year(annual)
+    g_window = {y: g_hist[y] for y in A.ARPAC_GROWTH_YEARS}
+    m_hist = net_margin_by_year(annual)
+    m_window = {str(y): m_hist[y] for y in A.MARGIN_YEARS}
+
+    q = quarterly.sort_values("periodo_fim").reset_index(drop=True)
+    ltm = q.tail(4)
+    ltm_label = f"LTM {ltm.iloc[-1]['trimestre']}"
+    if A.MARGIN_INCLUDE_LTM:
+        m_window[ltm_label] = float(ltm["lucro_liquido_ifrs"].sum() / ltm["receita"].sum())
+
+    # ARPAC efetivo do LTM: receita LTM / (ativos médios no LTM × 12). Ativos médios de cada
+    # trimestre = atividade × (estoque inicial + estoque final) / 2.
+    stocks = q["clientes"].astype(float).to_numpy()
+    idx = ltm.index.to_numpy()
+    avg_customers = np.mean([(stocks[i - 1] + stocks[i]) / 2.0 for i in idx])
+    ltm_revenue = float(ltm["receita"].sum())
+    arpac_eff = ltm_revenue * 1000.0 / (activity * avg_customers * 12.0)  # US$ bi / mi → US$
+    ltm_start = pd.Timestamp(ltm.iloc[0]["periodo_fim"]) - pd.offsets.QuarterEnd(1)
+    ltm_end = pd.Timestamp(ltm.iloc[-1]["periodo_fim"])
+    arpac_center = ltm_start + (ltm_end - ltm_start) / 2
+
+    return {
+        "taxa_atividade": activity,
+        "arpac_crescimento_janela": g_window,
+        "arpac_crescimento": _min_med_max(list(g_window.values())),
+        "margem_janela": m_window,
+        "margem": _min_med_max(list(m_window.values())),
+        "ltm_label": ltm_label,
+        "ltm_receita_usd_b": ltm_revenue,
+        "ltm_lucro_usd_b": float(ltm["lucro_liquido_ifrs"].sum()),
+        "ltm_clientes_ativos_medios_mi": activity * avg_customers,
+        "arpac_efetivo_ltm_usd": arpac_eff,
+        "arpac_centro": arpac_center,
+    }
+
+
+def project_financials(
+    customers_df: pd.DataFrame,
+    annual: pd.DataFrame | None = None,
+    quarterly: pd.DataFrame | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Bloco 2: receita = ativos médios × ARPAC × meses; lucro = receita × margem (US$)."""
+    annual = load_financial_history() if annual is None else annual
+    quarterly = load_financial_quarterly() if quarterly is None else quarterly
+    fa = financial_assumptions(annual, quarterly)
+    q = quarterly.sort_values("periodo_fim").reset_index(drop=True)
+    last_q = q.iloc[-1]
+    last_date = pd.Timestamp(last_q["periodo_fim"])
+    last_year = int(last_q["ano"])
+    proj_dates = quarter_ends(last_date + pd.offsets.QuarterEnd(1), f"{A.HORIZON_END_YEAR}-12-31")
+    cust = customers_df[(customers_df["modelo"] == "logistica")].copy()
+    cust["periodo"] = pd.to_datetime(cust["periodo"])
+
+    rows: list[dict[str, Any]] = []
+    base_cols = {"unidade": FIN_UNIT, "moeda": "USD"}
+    for _, r in annual.iterrows():
+        rows.append({
+            "granularidade": "anual", "ano": int(r["year"]), "periodo": str(int(r["year"])),
+            "tipo": "real", "cenario": "observado", "clientes_fim_mi": float(r["customers_m"]),
+            "clientes_ativos_medios_mi": None, "arpac_mensal_usd": float(r["arpac_usd"]),
+            "receita_usd_b": round(float(r["revenue_usd_b"]), 4),
+            "margem_liquida_pct": round(100.0 * float(r["net_income_usd_b"]) / float(r["revenue_usd_b"]), 2),
+            "lucro_liquido_usd_b": round(float(r["net_income_usd_b"]), 4), **base_cols,
+        })
+
+    q_actual_partial = q[q["ano"] == last_year]
+    summary_years: dict[str, dict[str, Any]] = {}
+    for scen in A.SCENARIOS:
+        path = cust[cust["cenario"] == scen].set_index("periodo")["clientes_mi"]
+        g = fa["arpac_crescimento"][scen]
+        m = fa["margem"][scen]
+        prev_stock = float(last_q["clientes"])
+        q_rows = []
+        for d in proj_dates:
+            stock = float(path.loc[d])
+            active = fa["taxa_atividade"] * (prev_stock + stock) / 2.0
+            prev_qe = d - pd.offsets.QuarterEnd(1)
+            mid = prev_qe + (d - prev_qe) / 2
+            elapsed = (mid - fa["arpac_centro"]).days / 365.25
+            arpac = fa["arpac_efetivo_ltm_usd"] * (1.0 + g) ** elapsed
+            revenue = active * arpac * 3.0 / 1000.0  # mi × US$ → US$ bi
+            q_rows.append({"periodo": d, "ano": d.year, "clientes_fim_mi": stock, "ativos": active,
+                           "arpac": arpac, "receita": revenue, "lucro": revenue * m})
+            rows.append({
+                "granularidade": "trimestral", "ano": d.year, "periodo": quarter_label(d), "tipo": "projecao",
+                "cenario": scen, "clientes_fim_mi": round(stock, 2), "clientes_ativos_medios_mi": round(active, 2),
+                "arpac_mensal_usd": round(arpac, 2), "receita_usd_b": round(revenue, 4),
+                "margem_liquida_pct": round(100 * m, 2), "lucro_liquido_usd_b": round(revenue * m, 4), **base_cols,
+            })
+            prev_stock = stock
+        qdf = pd.DataFrame(q_rows)
+        for year, grp in qdf.groupby("ano"):
+            is_partial = year == last_year
+            receita = grp["receita"].sum() + (q_actual_partial["receita"].sum() if is_partial else 0.0)
+            lucro = grp["lucro"].sum() + (q_actual_partial["lucro_liquido_ifrs"].sum() if is_partial else 0.0)
+            label = (f"{year}* (real {q_actual_partial.iloc[0]['trimestre']}–{last_q['trimestre']} + projeção)"
+                     if is_partial else f"{year}P")
+            rows.append({
+                "granularidade": "anual", "ano": int(year), "periodo": label,
+                "tipo": "parcial_real_mais_projecao" if is_partial else "projecao", "cenario": scen,
+                "clientes_fim_mi": round(float(grp["clientes_fim_mi"].iloc[-1]), 2),
+                "clientes_ativos_medios_mi": round(float(grp["ativos"].mean()), 2),
+                "arpac_mensal_usd": round(float(grp["arpac"].mean()), 2),
+                "receita_usd_b": round(float(receita), 4),
+                "margem_liquida_pct": round(100.0 * float(lucro / receita), 2),
+                "lucro_liquido_usd_b": round(float(lucro), 4), **base_cols,
+            })
+            summary_years.setdefault(str(int(year)), {})[scen] = {
+                "receita_usd_b": round(float(receita), 2), "lucro_liquido_usd_b": round(float(lucro), 2),
+            }
+
+    df = pd.DataFrame(rows)
+    summary = {
+        "titulo": "Receita e lucro por cenários (US$)",
+        "ponto_de_partida": {
+            "janela": fa["ltm_label"], "receita_usd_b": round(fa["ltm_receita_usd_b"], 2),
+            "lucro_usd_b": round(fa["ltm_lucro_usd_b"], 2),
+            "arpac_efetivo_usd": round(fa["arpac_efetivo_ltm_usd"], 2),
+            "clientes_ativos_medios_mi": round(fa["ltm_clientes_ativos_medios_mi"], 1),
+        },
+        "premissas": {
+            "taxa_atividade_pct": round(100 * fa["taxa_atividade"], 1),
+            "arpac_crescimento_pct": {k: round(100 * v, 1) for k, v in fa["arpac_crescimento"].items()},
+            "arpac_crescimento_janela_pct": {str(k): round(100 * v, 1) for k, v in fa["arpac_crescimento_janela"].items()},
+            "margem_pct": {k: round(100 * v, 1) for k, v in fa["margem"].items()},
+            "margem_janela_pct": {k: round(100 * v, 1) for k, v in fa["margem_janela"].items()},
+        },
+        "por_ano": summary_years,
+        "ano_parcial": last_year,
+        "nota": (f"{last_year}* combina o realizado até {last_q['trimestre']} com a projeção dos trimestres "
+                 "restantes; resultados da Nu Holdings em US$ (sem conversão cambial)."),
+        "moeda": "USD",
+    }
+    return df, summary
+
+
+def financial_backtest_rows(
+    customers_2025: dict[str, float],
+    annual: pd.DataFrame | None = None,
+) -> list[dict[str, Any]]:
+    """Backtest do Bloco 2: com dados até 2024, projeta ARPAC, receita e lucro de 2025."""
+    annual = load_financial_history() if annual is None else annual
+    cutoff = A.BACKTEST_CUTOFF_YEAR
+    target = cutoff + 1
+    a = annual.set_index("year")
+    activity = float(a.loc[cutoff, "activity_rate_pct"]) / 100.0
+    g_hist = arpac_growth_by_year(annual)
+    g = _min_med_max([g_hist[y] for y in A.BACKTEST_ARPAC_GROWTH_YEARS])
+    m_hist = net_margin_by_year(annual)
+    m = _min_med_max([m_hist[y] for y in A.BACKTEST_MARGIN_YEARS])
+    stock_prev = float(a.loc[cutoff, "customers_m"])
+    real = {
+        "arpac": float(a.loc[target, "arpac_usd"]),
+        "receita": float(a.loc[target, "revenue_usd_b"]),
+        "lucro": float(a.loc[target, "net_income_usd_b"]),
+    }
+    note = (f"Dados até {cutoff}: atividade {100 * activity:.1f}%, ARPAC com crescimento "
+            f"{'/'.join(f'{100 * v:.1f}%' for v in g.values())} (janela {A.BACKTEST_ARPAC_GROWTH_YEARS}), "
+            f"margem {'/'.join(f'{100 * v:.1f}%' for v in m.values())} (janela {A.BACKTEST_MARGIN_YEARS}).")
+    rows = []
+    cust_key = {"pessimista": "lo", "base": "base", "otimista": "hi"}
+    for scen in A.SCENARIOS:
+        arpac = float(a.loc[cutoff, "arpac_usd"]) * (1.0 + g[scen])
+        active = activity * (stock_prev + customers_2025[cust_key[scen]]) / 2.0
+        receita = active * arpac * 12.0 / 1000.0
+        lucro = receita * m[scen]
+        for metrica, pred, unit in (("arpac", arpac, "US$/mês"), ("receita", receita, "US$ bi"),
+                                    ("lucro_liquido", lucro, "US$ bi")):
+            rows.append({
+                "bloco": "2_financeiro", "metrica": f"{metrica}_{target}", "modelo": "ativos_x_arpac_x_margem",
+                "cenario": scen, "previsto": round(pred, 4),
+                "real": real["lucro" if metrica == "lucro_liquido" else metrica],
+                "erro_pct": pct_error(pred, real["lucro" if metrica == "lucro_liquido" else metrica]),
+                "unidade": unit, "moeda": "USD", "nota": note,
+            })
+    return rows
+
+
+def summarize_backtest(bt: pd.DataFrame) -> dict[str, Any]:
+    """Resumo do backtest (cenário base) com explicação explícita dos erros."""
+    base = bt[(bt["cenario"] == "base")].set_index(["metrica", "modelo"])
+    year = A.BACKTEST_CUTOFF_YEAR + 1
+    out: dict[str, Any] = {"ano_alvo": year, "dados_ate": A.BACKTEST_CUTOFF_YEAR}
+    for key, metrica, modelo in (
+        ("clientes", f"clientes_{year}", "logistica"),
+        ("clientes_gompertz", f"clientes_{year}", "gompertz"),
+        ("clientes_linear", f"clientes_{year}", "linear"),
+        ("arpac", f"arpac_{year}", "ativos_x_arpac_x_margem"),
+        ("receita", f"receita_{year}", "ativos_x_arpac_x_margem"),
+        ("lucro", f"lucro_liquido_{year}", "ativos_x_arpac_x_margem"),
+    ):
+        if (metrica, modelo) in base.index:
+            r = base.loc[(metrica, modelo)]
+            row = {"previsto": float(r["previsto"]), "real": float(r["real"]), "erro_pct": float(r["erro_pct"]),
+                   "unidade": r["unidade"]}
+            band = bt[(bt["metrica"] == metrica) & (bt["modelo"] == modelo)].set_index("cenario")
+            if {"pessimista", "otimista"}.issubset(band.index):
+                lo, hi = float(band.loc["pessimista", "previsto"]), float(band.loc["otimista", "previsto"])
+                row.update({"faixa": [lo, hi], "real_dentro_da_faixa": bool(lo <= row["real"] <= hi)})
+            out[key] = row
+    errs = {k: abs(out[k]["erro_pct"]) for k in ("clientes", "clientes_gompertz", "clientes_linear") if k in out}
+    if errs:
+        out["melhor_modelo_clientes_backtest"] = min(errs, key=errs.get).replace("clientes_", "").replace("clientes", "logistica")
+    if "lucro" in out:
+        out["explicacao_lucro"] = (
+            "O lucro é a métrica mais difícil: a margem líquida de 2025 ficou acima da faixa de margens "
+            "observadas até 2024 (a rentabilidade melhorou mais rápido do que o histórico sugeria). Por isso "
+            "o cenário base subestima o lucro; a receita, que depende de clientes e ARPAC, erra bem menos."
+            if out["lucro"]["erro_pct"] < -10 else
+            "O erro do lucro ficou dentro do esperado para a variação histórica da margem."
+        )
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Orquestração
 # ---------------------------------------------------------------------------
+def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
+    """Converte para registros JSON-seguros (NaN → None)."""
+    return df.astype(object).where(df.notna(), None).to_dict(orient="records")
+
+
 def _write(df: pd.DataFrame, key: str, out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_dir / OUTPUT_FILES[key], index=False)
@@ -475,14 +719,27 @@ def run_all(
     payload: dict[str, Any] = {"seed": seed}
 
     customers_df, customers_summary = project_customers(annual, quarterly, seed=seed)
-    payload["customers"] = {"summary": customers_summary, "series": customers_df.to_dict(orient="records")}
+    payload["customers"] = {"summary": customers_summary, "series": _records(customers_df)}
     if write:
         _write(customers_df, "customers", out_dir)
 
     capital_df, capital_summary = project_capital()
-    payload["capital"] = {"summary": capital_summary, "series": capital_df.to_dict(orient="records")}
+    payload["capital"] = {"summary": capital_summary, "series": _records(capital_df)}
     if write:
         _write(capital_df, "capital", out_dir)
+
+    financials_df, financials_summary = project_financials(customers_df, annual, quarterly)
+    payload["financials"] = {"summary": financials_summary, "series": _records(financials_df)}
+    if write:
+        _write(financials_df, "financials", out_dir)
+
+    # Backtest dos Blocos 1 e 2: reajuste até 2024 e comparação com o 2025 real.
+    bt_rows, cust_2025 = customers_backtest_rows(annual, quarterly, seed=seed)
+    bt_rows += financial_backtest_rows(cust_2025, annual)
+    backtest_df = pd.DataFrame(bt_rows)
+    payload["backtest"] = {"rows": _records(backtest_df), "summary": summarize_backtest(backtest_df)}
+    if write:
+        _write(backtest_df, "backtest", out_dir)
     return payload
 
 
@@ -500,6 +757,15 @@ def main() -> None:
         + ", ".join(f"{s}: {v}%" for s, v in k["basileia_4t28_pct"].items())
         + " | cruza 12%: " + ", ".join(f"{s}: {c['gatilho_12']['ate_2028']} (extrap. {c['gatilho_12']['extrapolacao']})" for s, c in k["cruzamentos"].items())
     )
+    f = payload["financials"]["summary"]
+    print("[Bloco 2] " + " | ".join(
+        f"{y}: receita {v['pessimista']['receita_usd_b']}/{v['base']['receita_usd_b']}/{v['otimista']['receita_usd_b']} · "
+        f"lucro {v['pessimista']['lucro_liquido_usd_b']}/{v['base']['lucro_liquido_usd_b']}/{v['otimista']['lucro_liquido_usd_b']} (US$ bi)"
+        for y, v in f["por_ano"].items()))
+    b = payload["backtest"]["summary"]
+    print("[Backtest 2025] " + ", ".join(
+        f"{k}: prev {b[k]['previsto']:.2f} vs real {b[k]['real']:.2f} ({b[k]['erro_pct']:+.1f}%)"
+        for k in ("clientes", "arpac", "receita", "lucro") if k in b))
     print(f"Projeções gravadas em {PROCESSED}")
 
 

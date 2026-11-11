@@ -83,5 +83,50 @@ class TestBloco3Capital(ProjectionTestBase):
             self.assertEqual(set(c), {"gatilho_12", "minimo_10_5"})
 
 
+class TestBloco2Financeiro(ProjectionTestBase):
+    def test_cenarios_de_receita_e_lucro_ordenados(self):
+        df = pd.read_csv(self.out_dir / P.OUTPUT_FILES["financials"])
+        proj = df[df["tipo"] != "real"]
+        for metric in ("receita_usd_b", "lucro_liquido_usd_b"):
+            wide = proj.pivot_table(index=["granularidade", "periodo"], columns="cenario", values=metric)
+            self.assertTrue((wide["pessimista"] <= wide["base"] + 1e-9).all(), metric)
+            self.assertTrue((wide["base"] <= wide["otimista"] + 1e-9).all(), metric)
+
+    def test_moeda_usd_e_2026_marcado_como_parcial(self):
+        df = pd.read_csv(self.out_dir / P.OUTPUT_FILES["financials"])
+        self.assertTrue((df["moeda"] == "USD").all())
+        annual_2026 = df[(df["granularidade"] == "anual") & (df["ano"] == 2026)]
+        self.assertFalse(annual_2026.empty)
+        self.assertTrue((annual_2026["tipo"] == "parcial_real_mais_projecao").all())
+        self.assertTrue(annual_2026["periodo"].str.contains(r"\*").all())
+
+    def test_2026_inclui_realizado_do_ytd(self):
+        from src.data_pipeline import compute_metrics_2026
+
+        ytd = compute_metrics_2026()["ytd_comparison"]["revenue_2026_usd_b"]
+        df = pd.read_csv(self.out_dir / P.OUTPUT_FILES["financials"])
+        rev_2026 = df[(df["granularidade"] == "anual") & (df["ano"] == 2026)]["receita_usd_b"]
+        self.assertTrue((rev_2026 > ytd).all())
+
+
+class TestBacktest(ProjectionTestBase):
+    def test_backtest_gerado_com_clientes_receita_e_lucro(self):
+        path = self.out_dir / P.OUTPUT_FILES["backtest"]
+        self.assertTrue(path.exists())
+        bt = pd.read_csv(path)
+        required = {"bloco", "metrica", "modelo", "cenario", "previsto", "real", "erro_pct", "unidade", "moeda"}
+        self.assertTrue(required.issubset(bt.columns))
+        metricas = set(bt["metrica"])
+        for m in ("clientes_2025", "receita_2025", "lucro_liquido_2025"):
+            self.assertIn(m, metricas)
+        expected = 100 * (bt["previsto"] / bt["real"] - 1)
+        self.assertTrue(np.allclose(expected, bt["erro_pct"], atol=0.01))
+
+    def test_resumo_do_backtest_explica_o_lucro(self):
+        s = self.payload["backtest"]["summary"]
+        self.assertIn("lucro", s)
+        self.assertIn("explicacao_lucro", s)
+
+
 if __name__ == "__main__":
     unittest.main()
