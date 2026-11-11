@@ -20,6 +20,7 @@ from src.data_pipeline import (
     load_financial_quarterly,
     load_risk_detail_by_period,
 )
+from src.projections import run_all as run_projections
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -216,6 +217,9 @@ def build_payload() -> dict[str, Any]:
     manifest = pd.read_csv(ROOT / "data" / "source_manifest.csv")
     market = load_market_history()
     metrics_2026 = compute_metrics_2026(financial, financial_quarterly, risk)
+    # Projeções por cenários (Sprint 4): usa a mesma série de mercado do payload (MongoDB ou
+    # snapshot) e regrava os CSVs data/processed/projection*.csv, mantendo CSV e JSON coerentes.
+    projections = run_projections(market_df=market)
 
     summary = customer_summary(complaints)
     latest = financial.iloc[-1]
@@ -307,6 +311,7 @@ def build_payload() -> dict[str, Any]:
         "risk_detail_by_period": records(risk_detail_all),
         "bcb_complaints_ranking": records(bcb_complaints),
         "customer": customer,
+        "projections": projections,
         "sources": records(manifest),
     }
 
