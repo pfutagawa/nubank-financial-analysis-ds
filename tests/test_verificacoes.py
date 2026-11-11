@@ -3,6 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pandas as pd
+
 # Adiciona o diretório da aplicação e scripts ao sys.path
 REPO_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_DIR))
@@ -268,6 +270,17 @@ class TestAtualizacao2026ReconciliacaoEMetricas(unittest.TestCase):
         self.assertAlmostEqual(metrics["stocks_latest"]["clientes_m"], 139.0, places=1)
         self.assertAlmostEqual(metrics["stocks_latest"]["depositos_usd_b"], 45.3, places=1)
         self.assertAlmostEqual(metrics["stocks_latest"]["carteira_credito_usd_b"], 39.4, places=1)
+
+    def test_basileia_4t25_ignora_variante_considerando(self):
+        from src.data_pipeline import load_capital_risk_history, load_risk_detail_by_period
+
+        risk, _ = load_capital_risk_history()
+        row = risk[risk["period"] == pd.Timestamp("2025-12-31")].iloc[-1]
+        detail = load_risk_detail_by_period().set_index("trimestre").loc["4T25"]
+        # Índices oficiais do KM1 (4T25): Basileia 16,57% e ICP 12,99%
+        self.assertAlmostEqual(float(row["basel_index_pct"]), 16.57, places=2)
+        self.assertAlmostEqual(float(row["basel_index_pct"]), float(detail["basel_index_pct"]), places=2)
+        self.assertAlmostEqual(float(row["icp_pct"]), float(detail["icp_pct"]), places=2)
 
     def test_bcb_complaints_ranking_oficial_e_aviso_exploratorio(self):
         from src.data_pipeline import load_bcb_complaints_ranking, load_customer_sample

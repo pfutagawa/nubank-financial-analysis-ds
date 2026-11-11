@@ -210,6 +210,10 @@ def _normalize(text: object) -> str:
 
 def _metric_name(description: object) -> str | None:
     d = _normalize(description)
+    # A partir do 2T25 o KM1 traz também variantes "..., considerando: - Numerador: ..."
+    # (apuração alternativa). Elas não são o índice oficial e não podem sobrescrevê-lo.
+    if "considerando" in d:
+        return None
     if d == "capital principal":
         return "capital_principal_brl_b"
     if "rwa total" in d:
