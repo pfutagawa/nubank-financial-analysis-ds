@@ -59,5 +59,29 @@ class TestBloco1Clientes(ProjectionTestBase):
         pd.testing.assert_frame_equal(a, b)
 
 
+class TestBloco3Capital(ProjectionTestBase):
+    def test_basileia_4t25_reproduz_pilar3(self):
+        capital = P.load_capital_quarterly()
+        last = capital.iloc[-1]
+        self.assertEqual(last["trimestre"], "4T25")
+        self.assertAlmostEqual(float(last["basileia_pct"]), 16.57, places=2)
+
+    def test_basileia_positivo_e_cenarios_ordenados(self):
+        df = pd.read_csv(self.out_dir / P.OUTPUT_FILES["capital"])
+        self.assertTrue((df["basileia_pct"] > 0).all())
+        self.assertTrue((df["moeda"] == "BRL").all())
+        proj = df[df["tipo"] == "projecao"].pivot(index="periodo", columns="cenario", values="basileia_pct")
+        # acelerado (pessimista) <= base <= moderado (otimista)
+        self.assertTrue((proj["acelerado"] <= proj["base"]).all())
+        self.assertTrue((proj["base"] <= proj["moderado"]).all())
+        self.assertEqual(proj.index.max(), f"{A.HORIZON_END_YEAR}-12-31")
+
+    def test_cruzamentos_reportados_para_os_dois_gatilhos(self):
+        crossings = self.payload["capital"]["summary"]["cruzamentos"]
+        self.assertEqual(set(crossings), set(A.CAPITAL_SCENARIOS))
+        for c in crossings.values():
+            self.assertEqual(set(c), {"gatilho_12", "minimo_10_5"})
+
+
 if __name__ == "__main__":
     unittest.main()

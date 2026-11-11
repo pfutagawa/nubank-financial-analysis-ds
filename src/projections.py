@@ -319,6 +319,142 @@ def customers_backtest_rows(
 
 
 # ---------------------------------------------------------------------------
+# Bloco 3 — Fôlego de capital (Basileia = PR / RWA, em R$)
+# ---------------------------------------------------------------------------
+PR_DESCRIPTIONS = {"patrimonio de referencia", "patrimonio de referencia (pr)"}
+RWA_DESCRIPTIONS = {"rwa total", "total de ativos ponderados pelo risco (rwa)"}
+CAPITAL_UNIT = "R$ bilhões (PR e RWA); % (Basileia)"
+
+
+def load_capital_quarterly(path: Path | None = None) -> pd.DataFrame:
+    """Série trimestral de PR e RWA (R$ bi) a partir de ``capital_risk_history_long.csv``.
+
+    Cada planilha do Pilar 3 traz a matriz KM1 com o trimestre de referência e os quatro
+    anteriores (e algumas datas da coluna ``periodo`` vêm deslocadas, ex.: 2022-06-22).
+    Para cada arquivo, usamos apenas a primeira linha cujo ``periodo`` cai no próprio
+    trimestre do arquivo (inferido pelo nome ``...-qN-AAAA.xlsx``).
+    """
+    from src.data_pipeline import _normalize
+    from src.ingest_pillar3 import infer_period_from_filename
+
+    raw = pd.read_csv(path or PROCESSED / "capital_risk_history_long.csv")
+    raw["desc"] = raw["descricao"].map(_normalize)
+    raw["metric"] = np.where(raw["desc"].isin(PR_DESCRIPTIONS), "pr_brl_b",
+                             np.where(raw["desc"].isin(RWA_DESCRIPTIONS), "rwa_brl_b", ""))
+    raw = raw[raw["metric"] != ""].copy()
+    raw["periodo_arquivo"] = pd.to_datetime(
+        raw["arquivo"].map(lambda f: infer_period_from_filename(Path(str(f))))
+    )
+    raw["periodo_linha"] = pd.to_datetime(raw["periodo"], errors="coerce")
+    same_quarter = raw["periodo_linha"].dt.to_period("Q") == raw["periodo_arquivo"].dt.to_period("Q")
+    raw = raw[same_quarter]
+    raw["valor"] = pd.to_numeric(raw["valor"], errors="coerce") / 1e9
+    wide = (
+        raw.groupby(["periodo_arquivo", "metric"], sort=True)["valor"].first()
+        .unstack("metric").dropna().reset_index().rename(columns={"periodo_arquivo": "periodo"})
+    )
+    wide["trimestre"] = wide["periodo"].map(quarter_label)
+    wide["basileia_pct"] = 100.0 * wide["pr_brl_b"] / wide["rwa_brl_b"]
+    return wide[["periodo", "trimestre", "pr_brl_b", "rwa_brl_b", "basileia_pct"]].sort_values("periodo").reset_index(drop=True)
+
+
+def capital_growth_assumptions(capital: pd.DataFrame) -> dict[str, Any]:
+    """Taxas anuais de crescimento de PR e RWA no perímetro consistente (4T23–4T25)."""
+    c = capital.set_index("periodo")
+    start, end = pd.Timestamp(A.CAPITAL_BASE_START), pd.Timestamp(A.CAPITAL_BASE_END)
+    mid = end - pd.DateOffset(years=1) + pd.offsets.QuarterEnd(0)
+    years = (end - start).days / 365.25
+    rwa_first = c.loc[mid, "rwa_brl_b"] / c.loc[start, "rwa_brl_b"] - 1.0
+    rwa_last = c.loc[end, "rwa_brl_b"] / c.loc[mid, "rwa_brl_b"] - 1.0
+    rwa_cagr = (c.loc[end, "rwa_brl_b"] / c.loc[start, "rwa_brl_b"]) ** (1.0 / years) - 1.0
+    pr_first = c.loc[mid, "pr_brl_b"] / c.loc[start, "pr_brl_b"] - 1.0
+    pr_last = c.loc[end, "pr_brl_b"] / c.loc[mid, "pr_brl_b"] - 1.0
+    return {
+        "periodo_base": f"{quarter_label(start)}–{quarter_label(end)}",
+        "pr_crescimento_anual": {"usado_em_todos_os_cenarios": pr_last,
+                                 f"{mid.year}_referencia": pr_first, f"{end.year}": pr_last},
+        "rwa_crescimento_anual": {"moderado": rwa_first, "base": rwa_cagr, "acelerado": rwa_last},
+        "rotulos_rwa": {
+            "moderado": f"crescimento do RWA em {mid.year}",
+            "base": f"CAGR de 2 anos ({quarter_label(start)}–{quarter_label(end)})",
+            "acelerado": f"crescimento do RWA em {end.year}",
+        },
+    }
+
+
+def _first_cross(dates: list[pd.Timestamp], values: np.ndarray, threshold: float) -> str | None:
+    below = np.nonzero(values < threshold)[0]
+    return quarter_label(dates[below[0]]) if len(below) else None
+
+
+def project_capital(capital: pd.DataFrame | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Bloco 3: projeção mecânica trimestral de PR e RWA (R$) e do Índice de Basileia até 4T28."""
+    capital = load_capital_quarterly() if capital is None else capital
+    g = capital_growth_assumptions(capital)
+    last = capital.iloc[-1]
+    start = pd.Timestamp(last["periodo"])
+    ext_dates = quarter_ends(start + pd.offsets.QuarterEnd(1), f"{A.CAPITAL_EXTRAPOLATION_END_YEAR}-12-31")
+    horizon_end = pd.Timestamp(f"{A.HORIZON_END_YEAR}-12-31")
+    k = np.arange(1, len(ext_dates) + 1)
+    pr_q = (1.0 + g["pr_crescimento_anual"]["usado_em_todos_os_cenarios"]) ** 0.25
+
+    rows: list[dict[str, Any]] = []
+    for _, r in capital.iterrows():
+        rows.append({
+            "periodo": r["periodo"].strftime("%Y-%m-%d"), "trimestre": r["trimestre"], "tipo": "real",
+            "cenario": "observado", "pr_brl_b": round(r["pr_brl_b"], 4), "rwa_brl_b": round(r["rwa_brl_b"], 4),
+            "basileia_pct": round(r["basileia_pct"], 2), "unidade": CAPITAL_UNIT, "moeda": "BRL",
+        })
+
+    crossings: dict[str, Any] = {}
+    end_values: dict[str, float] = {}
+    in_horizon = np.array([d <= horizon_end for d in ext_dates])
+    for scen in A.CAPITAL_SCENARIOS:
+        rwa_q = (1.0 + g["rwa_crescimento_anual"][scen]) ** 0.25
+        pr = float(last["pr_brl_b"]) * pr_q**k
+        rwa = float(last["rwa_brl_b"]) * rwa_q**k
+        basel = 100.0 * pr / rwa
+        h_dates = [d for d, ok in zip(ext_dates, in_horizon) if ok]
+        h_basel = basel[in_horizon]
+        for d, p_, w_, b_ in zip(h_dates, pr[in_horizon], rwa[in_horizon], h_basel):
+            rows.append({
+                "periodo": d.strftime("%Y-%m-%d"), "trimestre": quarter_label(d), "tipo": "projecao",
+                "cenario": scen, "pr_brl_b": round(p_, 4), "rwa_brl_b": round(w_, 4),
+                "basileia_pct": round(b_, 2), "unidade": CAPITAL_UNIT, "moeda": "BRL",
+            })
+        end_values[scen] = round(float(h_basel[-1]), 2)
+        crossings[scen] = {}
+        for key, thr in (("gatilho_12", A.BASEL_INTERNAL_TRIGGER_PCT), ("minimo_10_5", A.BASEL_REGULATORY_FLOOR_PCT)):
+            in_h = _first_cross(h_dates, h_basel, thr)
+            extrap = _first_cross(ext_dates, basel, thr)
+            crossings[scen][key] = {
+                "ate_2028": in_h or f"não cruza até {quarter_label(horizon_end)}",
+                "extrapolacao": extrap or f"não cruza até {A.CAPITAL_EXTRAPOLATION_END_YEAR}",
+            }
+
+    df = pd.DataFrame(rows)
+    summary = {
+        "titulo": "Fôlego de capital (simulação do Índice de Basileia)",
+        "ultimo_real": {"trimestre": str(last["trimestre"]), "basileia_pct": round(float(last["basileia_pct"]), 2),
+                        "pr_brl_b": round(float(last["pr_brl_b"]), 2), "rwa_brl_b": round(float(last["rwa_brl_b"]), 2)},
+        "premissas": {
+            "periodo_base": g["periodo_base"],
+            "pr_crescimento_anual_pct": {k_: round(100 * v, 1) for k_, v in g["pr_crescimento_anual"].items()},
+            "rwa_crescimento_anual_pct": {k_: round(100 * v, 1) for k_, v in g["rwa_crescimento_anual"].items()},
+            "rotulos_rwa": g["rotulos_rwa"],
+        },
+        "basileia_4t28_pct": end_values,
+        "cruzamentos": crossings,
+        "gatilhos_pct": {"interno_ilustrativo": A.BASEL_INTERNAL_TRIGGER_PCT,
+                         "minimo_mais_colchao": A.BASEL_REGULATORY_FLOOR_PCT},
+        "quebra_perimetro": "Entre 2T23 e 3T23 o RWA salta de R$ 35 bi para R$ 97 bi (mudança do conglomerado prudencial); taxas calculadas só a partir do 4T23.",
+        "nota": A.CAPITAL_NOTE,
+        "moeda": "BRL",
+    }
+    return df, summary
+
+
+# ---------------------------------------------------------------------------
 # Orquestração
 # ---------------------------------------------------------------------------
 def _write(df: pd.DataFrame, key: str, out_dir: Path) -> None:
@@ -342,6 +478,11 @@ def run_all(
     payload["customers"] = {"summary": customers_summary, "series": customers_df.to_dict(orient="records")}
     if write:
         _write(customers_df, "customers", out_dir)
+
+    capital_df, capital_summary = project_capital()
+    payload["capital"] = {"summary": capital_summary, "series": capital_df.to_dict(orient="records")}
+    if write:
+        _write(capital_df, "capital", out_dir)
     return payload
 
 
@@ -352,6 +493,12 @@ def main() -> None:
         f"[Bloco 1] Teto logístico: {c['teto_mi']['base']} mi "
         f"(faixa {c['teto_mi']['pessimista']}–{c['teto_mi']['otimista']}); "
         f"clientes 4T28: {c['clientes_2028_mi']['base']} mi; melhor in-sample: {c['melhor_modelo_in_sample']}"
+    )
+    k = payload["capital"]["summary"]
+    print(
+        f"[Bloco 3] Basileia {k['ultimo_real']['trimestre']}: {k['ultimo_real']['basileia_pct']}% → 4T28 "
+        + ", ".join(f"{s}: {v}%" for s, v in k["basileia_4t28_pct"].items())
+        + " | cruza 12%: " + ", ".join(f"{s}: {c['gatilho_12']['ate_2028']} (extrap. {c['gatilho_12']['extrapolacao']})" for s, c in k["cruzamentos"].items())
     )
     print(f"Projeções gravadas em {PROCESSED}")
 
