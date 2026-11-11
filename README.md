@@ -21,14 +21,15 @@ O projeto possui duas formas de consumo construídas sobre os mesmos datasets tr
 
 A análise combina **Python, Pandas, MongoDB (PyMongo), SQL, SQLite, Plotly, Streamlit, HTML/CSS e JavaScript**, com fontes rastreáveis e validação automatizada.
 
-O produto está organizado em seis frentes:
+O produto está organizado em sete frentes:
 
 1. **Mercado e Cotações (MongoDB)** — série histórica longa (`outputsize=1000`, até `08/10/2026`) de `NU`, `ITUB` e `BBD`, com filtro interativo de tickers, preço de fechamento, desempenho normalizado (Base 100) e volume negociado.
 2. **Visão geral (2021–2026\*)** — clientes, receita, depósitos, ARPAC e carteiras de crédito, diferenciando visualmente `2026*` parcial com barras hachuradas.
 3. **Rentabilidade e eficiência** — lucro líquido IFRS, margens e comparação entre visões LTM, YTD e trimestral.
 4. **Capital e risco** — Capital Principal, RWA, Índice de Basileia, ICP e componentes de risco (em R$, até o último trimestre disponível na base local).
 5. **Experiência do cliente (Série Oficial do Banco Central)** — comparação trimestral (`1T24–3T26*`) do Índice de Reclamações reguladas procedentes do BCB entre **Nu Pagamentos (Nubank)**, **Itaú** e **Bradesco** (com nota metodológica de valores extrapolados desde o 2º tri/2024), mantendo a amostra antiga do Reclame Aqui apenas em apêndice colapsado como `"exploratória, não representativa"`.
-6. **Metodologia** — fontes, reconciliação trimestral-anual, unidades, arquitetura e limitações.
+6. **Projeções por cenários (Sprint 4)** — teto de clientes (curva logística), receita e lucro 2026*–2028, fôlego de capital (simulação do Índice de Basileia) e faixa de risco das ações (Monte Carlo), sempre em cenários com faixa e com backtest.
+7. **Metodologia** — fontes, reconciliação trimestral-anual, unidades, arquitetura e limitações.
 
 ## Principais indicadores da série (2021–2026*)
 
@@ -45,6 +46,40 @@ O produto está organizado em seis frentes:
 | Índice de Reclamações BCB (Nu / Itaú / Bradesco) | n/d na série 2024+ | **15,93** / 50,06 / 54,48 (`4T25`) | **10,68** / 43,20 / 57,23 (`3T26*` · valores extrapolados desde `2T24`) |
 
 As variações e relações entre indicadores são calculadas a partir da camada de dados (`src/data_pipeline.py` e SQLite), evitando conclusões fixadas manualmente na interface.
+
+## Projeções por cenários (Sprint 4)
+
+> **Argumento central:** o crédito gera a receita do Nubank, mas consome capital. As projeções respondem a quatro perguntas: (1) até onde a base de clientes cresce, (2) se o lucro é sustentável, (3) quanto fôlego de capital resta e (4) qual o risco da ação.
+
+Toda saída é **projeção por cenários** (pessimista, base, otimista) com faixa, nunca um número único. As premissas ficam em um único arquivo, [`src/projection_assumptions.py`](src/projection_assumptions.py), com justificativa a partir dos dados; os valores são recalculados a partir dos CSVs versionados por [`src/projections.py`](src/projections.py) (pandas, numpy e scipy; `seed = 42`). Resultados da Nu em **US$**; capital regulatório, PR e RWA em **R$** — nenhuma conversão cambial.
+
+| Bloco | Método | Principal resultado (dados até 2T26 / 4T25) |
+|---|---|---|
+| 1 · Teto de clientes | Curva logística (`scipy.optimize.curve_fit`, teto entre 1× e 3× o último valor) sobre anual 2021–2025 + trimestral; faixa p5–p95 por bootstrap de resíduos (1.000 reajustes); comparação com Gompertz e linear | Teto de **175,4 mi** (171,5–179,8); os 139,0 mi do 2T26 já são **79%** do teto; 4T28: **162 mi** (160–164). Gompertz erra menos dentro da amostra (RMSE 0,29 vs. 0,44 mi) e aponta teto de 208 mi; a logística erra menos no backtest. *Base total Brasil + México + Colômbia, não só Brasil.* |
+| 2 · Receita e lucro | Receita = clientes ativos médios × ARPAC × meses, a partir do ARPAC efetivo do LTM 2T26; ARPAC cresce a mín./mediana/máx. de 2023–2025 (15,6% / 19,8% / 23,1%); lucro = receita × margem (mín./mediana/máx. de 2023–2025 + LTM: 12,8% / 17,7% / 18,7%) | Receita 2028: **US$ 33,4–40,0 bi** (base 36,9); lucro 2028: **US$ 4,3–7,5 bi** (base 6,5). No pessimista o lucro de 2027 (US$ 3,5 bi) fica abaixo do LTM atual (US$ 3,6 bi). 2026* = realizado até 2T26 + projeção. |
+| 3 · Fôlego de capital | Basileia = PR / RWA (Pilar 3, R$). PR cresce 26,5% a.a. (2025) em todos os cenários; RWA: moderado +32,4% (2024), base +35,2% (CAGR 4T23–4T25), acelerado **+38,1% (2025)**. Período base pós-quebra de perímetro (4T23–4T25) | Basileia de **16,57%** (4T25) cai para **12,7% / 13,6% / 14,5%** no 4T28 (acelerado / base / moderado). **Nenhum cenário cruza 12% ou 10,5% até 2028**; mantida a tendência, o acelerado cruzaria 12% no 3T29 e 10,5% no 1T31. |
+| 4 · Risco da ação | Monte Carlo: 10.000 trajetórias × 126 pregões por bootstrap dos log-retornos diários centrados (deriva zero) de NU, ITUB e BBD | Volatilidade anualizada: **NU 44,6%**, BBD 39,6%, ITUB 32,3%. NU em ~6 meses: 90% das trajetórias entre US$ 9,33 e US$ 26,02 (preço inicial US$ 15,60). *Medida de risco, não previsão de preço nem recomendação de investimento.* |
+
+### Backtest
+
+Modelos dos Blocos 1 e 2 reajustados **apenas com dados até 2024** e comparados com o 2025 real ([`data/processed/projection_backtest.csv`](data/processed/projection_backtest.csv)):
+
+| Métrica 2025 | Previsto (base) | Real | Erro | Real dentro da faixa? |
+|---|---:|---:|---:|---|
+| Clientes (logística) | 130,2 mi | 131,0 mi | **−0,6%** | sim (127,6–133,0) |
+| Clientes (Gompertz / linear) | 131,9 / 134,2 mi | 131,0 mi | +0,7% / +2,4% | — |
+| ARPAC mensal | US$ 13,25 | US$ 13,30 | −0,4% | sim |
+| Receita | US$ 16,1 bi | US$ 15,8 bi | **+2,2%** | sim |
+| Lucro líquido IFRS | US$ 2,4 bi | US$ 2,9 bi | **−15,9%** | sim (no limite: 2,0–2,9) |
+
+O lucro é a métrica mais difícil: a margem de 2025 (18,2%) superou as margens observadas até 2024, então o cenário base subestima o lucro. O erro está registrado, não escondido. Para a ação, a faixa p5–p95 foi testada em 30 janelas passadas (a cada 63 pregões): **100% de acerto** com deriva zero (faixa conservadora) e 90% na variante com tendência histórica.
+
+### Limitações
+
+- Poucos pontos (5 anos fechados + 6 trimestres): modelos simples e explicáveis; a faixa do bootstrap mede só o ruído — a escolha entre logística e Gompertz pesa mais.
+- O capital é uma **simulação mecânica**: não considera emissões ou aportes de capital, dividendos, mudanças regulatórias nem mudança no mix de risco do crédito. Entre 2T23 e 3T23 há quebra de perímetro do conglomerado prudencial (RWA de R$ 35 bi para R$ 97 bi).
+- O bootstrap i.i.d. da ação ignora agrupamento de volatilidade e eventos extremos fora da amostra; datas futuras em dias úteis, sem feriados da NYSE.
+- Roteiro de apresentação: [`docs/PROJECOES_SLIDES.md`](docs/PROJECOES_SLIDES.md).
 
 ## Fontes
 
@@ -107,12 +142,18 @@ A camada principal de Experiência do Cliente utiliza a série oficial do **Rank
 │   │   ├── capital_risk_history_long.csv # histórico longo do Pilar 3
 │   │   ├── risk_detail_by_period.csv     # detalhamento KM1/OV1/MR1 por trimestre
 │   │   ├── risk_2025_detail.csv          # recorte 2025 preservado para compatibilidade
-│   │   └── market_history.csv            # snapshot local de 3.000 cotações diárias
+│   │   ├── market_history.csv            # snapshot local de 3.000 cotações diárias
+│   │   ├── projections_customers.csv     # Bloco 1: clientes por modelo e cenário (até 4T28)
+│   │   ├── projections_financials.csv    # Bloco 2: receita e lucro por cenário (US$)
+│   │   ├── projections_capital.csv       # Bloco 3: PR, RWA e Basileia por cenário (R$)
+│   │   ├── projections_stock_fan.csv     # Bloco 4: leque p5/p50/p95 de NU, ITUB e BBD (US$)
+│   │   └── projection_backtest.csv       # backtest 2025 (Blocos 1 e 2) + cobertura do Monte Carlo
 │   └── source_manifest.csv               # manifesto rastreável de todas as fontes
 ├── database/
 │   └── nubank_analytics.db               # SQLite com tabelas e views LTM/YTD + bcb_complaints_ranking
 ├── docs/
-│   ├── index.html                        # dashboard público GitHub Pages (2021–2026*)
+│   ├── index.html                        # dashboard público GitHub Pages (2021–2026* + 05 · Projeções)
+│   ├── PROJECOES_SLIDES.md               # roteiro dos slides de projeções (Sprint 4)
 │   ├── css/style.css
 │   ├── js/dashboard.js
 │   └── data/dashboard-data.json          # gerado por python -m src.build_web_data
@@ -122,7 +163,9 @@ A camada principal de Experiência do Cliente utiliza a série oficial do **Rank
 │   ├── ingest_pillar3.py                 # processamento dos XLSX locais (2021–2026*)
 │   ├── ingest_complaints.py              # ingestão do Ranking BCB e verificação Consumidor.gov.br
 │   ├── build_database.py                 # construção da camada SQLite e views de 2026*
-│   ├── build_web_data.py                 # gera payload da versão pública com as 3 visões
+│   ├── build_web_data.py                 # gera payload da versão pública com as 3 visões + projeções
+│   ├── projections.py                    # Sprint 4: blocos 1–4, backtest e premissas exportadas
+│   ├── projection_assumptions.py         # arquivo ÚNICO de premissas das projeções (comentado)
 │   └── validate_data.py                  # reconciliação 2025 e validações de integridade
 ├── sql/
 │   ├── 01_growth.sql
@@ -131,7 +174,8 @@ A camada principal de Experiência do Cliente utiliza a série oficial do **Rank
 │   ├── 04_customer.sql                   # consultas na série oficial BCB + amostra exploratória
 │   └── 05_ltm_and_ytd_2026.sql           # consultas LTM e YTD 2026* vs. 2025
 ├── tests/
-│   └── test_verificacoes.py              # testes unitários de ingestão, reconciliação, métricas 2026* e BCB Ranking
+│   ├── test_verificacoes.py              # testes unitários de ingestão, reconciliação, métricas 2026* e BCB Ranking
+│   └── test_projecoes.py                 # sanidade das projeções (ordem dos cenários, percentis, seed, backtest)
 └── .github/workflows/                    # validação, testes, build e deploy
 ```
 
@@ -149,6 +193,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe .\src\ingest_complaints.py
 .\.venv\Scripts\python.exe .\src\validate_data.py
 .\.venv\Scripts\python.exe .\src\build_database.py
+.\.venv\Scripts\python.exe -m src.projections
 .\.venv\Scripts\python.exe -m src.build_web_data
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
 .\.venv\Scripts\python.exe -m streamlit run .\app.py
@@ -161,6 +206,7 @@ python -m venv .venv
 ./.venv/bin/python src/ingest_complaints.py
 ./.venv/bin/python src/validate_data.py
 ./.venv/bin/python src/build_database.py
+./.venv/bin/python -m src.projections
 ./.venv/bin/python -m src.build_web_data
 ./.venv/bin/python -m unittest discover -s tests -p "test_*.py" -v
 ./.venv/bin/streamlit run app.py
@@ -177,6 +223,10 @@ python -m venv .venv
 - [x] série oficial do **Ranking de Reclamações do Banco Central (`1T24–3T26*`)** para Nu Pagamentos, Itaú e Bradesco (com nota de valores extrapolados desde `2T24`) e amostra antiga do Reclame Aqui mantida apenas como exploratória/não representativa
 - [x] versão pública responsiva em GitHub Pages (`docs/`) com seletor de visão e destaque visual para `2026*` parcial
 - [x] documentação técnica e guia de atualização futura em `NOTAS_ATUALIZACAO.md`
+- [x] **projeções por cenários (Sprint 4)**: teto de clientes, receita/lucro 2026*–2028, fôlego de capital (Basileia) e faixa de risco da ação, com premissas em arquivo único
+- [x] backtest das projeções (dados até 2024 → 2025 real) e cobertura do Monte Carlo em janelas passadas
+- [x] seção `05 · Projeções` no GitHub Pages e aba `Projeções` no Streamlit, com testes no CI
+- [x] correção do Índice de Basileia/ICP do 4T25 na série longa (16,57% / 12,99%, ignorando a variante "considerando" do KM1)
 - [ ] adição manual dos XLSX do Pilar 3 de 2026 em `data/raw/pillar3/2026/` e merge na `main` após revisão
 
 ## Aviso

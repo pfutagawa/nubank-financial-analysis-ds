@@ -123,3 +123,15 @@ A validação automatizada em `src/validate_data.py` (`validate_financial_quarte
 3. Em `src/validate_data.py`, atualize a lista de anos fechados esperados para `[2021, 2022, 2023, 2024, 2025, 2026]` e inclua `2026` na verificação de reconciliação trimestral vs. 20-F (`RECONCILIATION_TOLERANCE_USD_B = 0.01`).
 4. Regere o banco SQLite e o payload web (`build_database.py` e `python -m src.build_web_data`) e rode a suíte de testes.
 
+
+---
+
+## 6. Sprint 4 — Camada de Projeções (11/11/2026, branch `feat/projecoes-sprint4`)
+
+- **Código:** `src/projections.py` (Blocos 1–4 + backtest) e `src/projection_assumptions.py` (arquivo único de premissas). Execução: `python -m src.projections` (também chamado por `python -m src.build_web_data`, que inclui a chave `projections` em `docs/data/dashboard-data.json`).
+- **Saídas:** `data/processed/projections_customers.csv`, `projections_financials.csv`, `projections_capital.csv`, `projections_stock_fan.csv` e `projection_backtest.csv` (todas com `cenario`, `unidade` e `moeda`).
+- **Cotações:** o MongoDB (`historico_diario`) não respondeu no ambiente local (`ConfigurationError` na resolução SRV); foi usado o snapshot versionado `market_history.csv` (até 08/10/2026). Quando o build roda com `MONGO_URI` válido, o snapshot e o leque da ação são atualizados juntos.
+- **Capital:** PR e RWA vêm do `capital_risk_history_long.csv`, usando em cada planilha apenas a linha do próprio trimestre (a matriz KM1 traz o trimestre e os quatro anteriores). As taxas de crescimento usam só o período 4T23–4T25, porque entre 2T23 e 3T23 há quebra de perímetro (RWA de R$ 35 bi para R$ 97 bi).
+- **Correção:** `data_pipeline._metric_name` passou a ignorar a variante "Índice de Basileia, considerando…" do KM1. O 4T25 da série longa agora mostra Basileia de **16,57%** e ICP de **12,99%** (antes eram 15,78% e 12,17%), igual ao `risk_detail_by_period.csv`.
+- **Ação:** o Monte Carlo usa log-retornos centrados (deriva zero) para medir risco sem embutir tendência de preço. A variante com deriva histórica fica registrada no backtest (90% de cobertura, contra 100% da versão usada).
+- **Ao atualizar dados** (3T26, Pilar 3 de 2026, novas cotações): basta rodar `python -m src.projections` e `python -m src.build_web_data`. As janelas das premissas estão em `src/projection_assumptions.py` e devem ser revistas quando o 20-F de 2026 fechar o ano.
